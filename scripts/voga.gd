@@ -53,7 +53,7 @@ static func posa(sk: Skeleton3D, remo: Node3D, fase: float, lato: int) -> void:
 	var avanti := cos(fase)                       # 1 davanti, -1 dietro
 	var in_acqua := sin(fase) > -0.2
 	var x := -float(lato)                         # il fianco destro dell'esploratore è verso -x
-	var pala := Vector3(x * 92.0, -22.0 if in_acqua else 22.0, 38.0 * avanti)
+	var pala := Vector3(x * 118.0, -24.0 if in_acqua else 22.0, 38.0 * avanti)
 	var alto := Vector3(x * 4.0, hp.y + 16.0 + (0.0 if in_acqua else 8.0), 24.0 + 8.0 * avanti)
 	var asse := (alto - pala).normalized()
 	var basso := pala + asse * (alto - pala).length() * 0.68

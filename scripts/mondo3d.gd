@@ -22,6 +22,11 @@ const GIRO := {"squalo": [0.17, 1.1], "serpente": [0.12, 0.7], "balena": [0.08, 
 const NATURA := ["palmtree_1", "palmtree_3", "palmtree_4", "bush", "bush_large", "bush_flowers", "mountain_a", "mountain_b",
 	"mountain_c", "rock_single_a", "rock_single_b", "rock_single_c", "rock_single_d", "rock_single_e"]
 const SCALA_AVV := 0.36
+## quanto scende chi è in acqua: tenendosi a galla resta fuori dal petto in su, nuotando si vede la schiena
+const IMMERSO_GALLA := -0.34
+const IMMERSO_NUOTA := -0.1
+## livello dell'acqua per i nuotatori: sotto questa quota il corpo si vede velato, come attraverso l'acqua
+const LIVELLO_ACQUA := 0.06
 const VEL := 2.2                # metri al secondo dei pezzi che si spostano
 
 var s: Dictionary = {}
@@ -462,9 +467,10 @@ func mostra(nuova: Dictionary, subito := false) -> void:
 		var c := int(k)
 		if not speciali.has(c):
 			var t: String = f["s"][k]
-			speciali[c] = _tessera(c, "spec_" + t, load(Dati.immagine_retro(t)), 0.02, Color("8a3030") if t == "vulcano" else Color("2a8a6a"))
 			if t == "vulcano":
-				_fumo(c)
+				speciali[c] = _vulcano(c, subito)
+			else:
+				speciali[c] = _tessera(c, "spec_" + t, load(Dati.immagine_retro(t)), 0.02, Color("2a8a6a"))
 	# pezzi
 	var pos := Tavola2D.posizioni(s, f)
 	var visti := {}
@@ -555,6 +561,9 @@ func _crea_pezzo(k: String) -> Dictionary:
 				cuore.outline_modulate = Color(0.3, 0.05, 0.1)
 				n.add_child(cuore)
 			n.rotation.y = randf() * TAU
+			p["col"] = col
+			p["schiuma"] = _anello_schiuma(0.13)
+			p["schiuma"].visible = false
 			_suona_anim(p, "fermo")
 		"z":
 			n = Node3D.new()
@@ -566,7 +575,12 @@ func _crea_pezzo(k: String) -> Dictionary:
 			n = Node3D.new()
 			var t: String = s["cre"][i]["tipo"]
 			var m: Node3D = _mod_cre[t].instantiate()
+			if t == "pterodattilo":
+				# il modello guarda verso -x con le ali lungo z: lo giro perché voli in avanti
+				for mi in m.find_children("*", "MeshInstance3D", true, false):
+					(mi as Node3D).rotate_y(PI / 2)
 			n.add_child(m)
+			p["mat"] = Mondo3D.anima_creatura(m, t)
 			_adatta(m, Dati.PASSO_X * 2.0 * L * (0.95 if t in ["kaiju", "balena", "serpente", "kraken"] else 0.8), true)
 			p["specie"] = t
 			p["galleggia"] = not (t in ["kaiju", "pterodattilo"])
@@ -703,21 +717,38 @@ func _tingi(m: Node, col: String) -> void:
 shader_type spatial;
 uniform sampler2D tex : source_color, filter_linear_mipmap;
 uniform vec3 tinta : source_color;
+uniform float bagnato = 0.0;
+uniform float livello = 0.06;
+varying vec3 mondo;
+void vertex() {
+	mondo = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 void fragment() {
-	vec3 c = texture(tex, UV).rgb;
+	float sotto = bagnato * (1.0 - smoothstep(livello - 0.025, livello + 0.005, mondo.y));
+	vec2 onda = vec2(sin(mondo.x * 55.0 + TIME * 3.0), cos(mondo.z * 50.0 + TIME * 2.6)) * 0.012 * sotto;
+	vec3 c = texture(tex, UV + onda).rgb;
 	float mx = max(c.r, max(c.g, c.b));
 	float mn = min(c.r, min(c.g, c.b));
 	float bianco = smoothstep(0.62, 0.8, mn) * (1.0 - smoothstep(0.08, 0.2, mx - mn));
-	ALBEDO = mix(c, tinta * (0.55 + 0.45 * mx), bianco);
-	ROUGHNESS = 0.8;
+	vec3 col = mix(c, tinta * (0.55 + 0.45 * mx), bianco);
+	// sott'acqua: velato d'azzurro, più chiaro e meno contrastato, con i riflessi che tremolano
+	vec3 acqua = vec3(0.16, 0.5, 0.62);
+	col = mix(col, mix(acqua, acqua * 1.4, 0.5 + 0.5 * sin(mondo.x * 30.0 + mondo.z * 24.0 + TIME * 2.0)) * (0.7 + 0.3 * dot(col, vec3(0.33))), sotto * 0.72);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.8, 0.3, sotto);
 }
 """
 				var mat := ShaderMaterial.new()
 				mat.shader = sh
 				mat.set_shader_parameter("tex", tex)
 				mat.set_shader_parameter("tinta", Dati.TINTE[col])
+				mat.set_shader_parameter("livello", LIVELLO_ACQUA)
 				_mat_avv[chiave] = mat
+				var bag := mat.duplicate() as ShaderMaterial
+				bag.set_shader_parameter("bagnato", 1.0)
+				_mat_avv[chiave + "_b"] = bag
 			mi.set_surface_override_material(si, _mat_avv[chiave])
+			mi.set_meta("chiave_%d" % si, chiave)
 
 
 func _stato_pezzo(k: String, p: Dictionary, subito := false) -> void:
@@ -725,6 +756,8 @@ func _stato_pezzo(k: String, p: Dictionary, subito := false) -> void:
 		return
 	var a: Array = f["a"][int(k.substr(1))]
 	var prima: String = p.get("stato", "")
+	if p.get("acqua", false) != (a[1] == "acqua") or not p.has("acqua"):
+		_bagna(p, a[1] == "acqua")
 	p["acqua"] = a[1] == "acqua"
 	p["salvo"] = a[1] == "salvo"
 	p["stato"] = a[1]
@@ -737,6 +770,17 @@ func _stato_pezzo(k: String, p: Dictionary, subito := false) -> void:
 	if not subito and a[1] == "acqua" and prima in ["isola", "zattera"]:
 		p["salto"] = 0.0
 		p["capriola"] = prima == "zattera" and not _zat_via.is_empty()
+
+
+func _bagna(p: Dictionary, si: bool) -> void:
+	if not p.has("modello"):
+		return
+	for c in (p["modello"] as Node).find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = c
+		for k in mi.mesh.get_surface_count():
+			var chiave: String = mi.get_meta("chiave_%d" % k, "")
+			if chiave != "" and _mat_avv.has(chiave):
+				mi.set_surface_override_material(k, _mat_avv[chiave + ("_b" if si else "")])
 
 
 func _togli_pezzo(k: String) -> void:
@@ -782,6 +826,7 @@ func _morte(p: Dictionary, info: Dictionary) -> void:
 	if not cre.is_empty():
 		var cn: Node3D = cre["nodo"]
 		cre["attacco"] = 1.0
+		_infuria(cre)
 		var da := cn.position
 		var verso := Vector3(dove.x - da.x, 0, dove.z - da.z)
 		if verso.length() > 0.01:
@@ -847,6 +892,7 @@ func _zattera_via(p: Dictionary, info: Dictionary) -> void:
 	if not balena.is_empty():
 		var verso := 1.0 if randf() < 0.5 else -1.0
 		balena["attacco"] = 0.8
+		_infuria(balena)
 		tw.tween_property(n, "position:y", dove.y + 0.25, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.parallel().tween_property(n, "rotation:z", PI * verso, 0.55)
 		tw.tween_property(n, "position:y", dove.y - 0.02, 0.2)
@@ -855,6 +901,7 @@ func _zattera_via(p: Dictionary, info: Dictionary) -> void:
 		tw.tween_property(n, "position:y", dove.y - 0.4, 0.6)
 	elif not rompe.is_empty():
 		rompe["attacco"] = 0.8
+		_infuria(rompe)
 		tw.tween_interval(0.2)
 		tw.tween_property(n, "scale", Vector3(1.3, 0.3, 1.3), 0.15)
 		tw.tween_callback(func():
@@ -979,6 +1026,8 @@ func _process(dt: float) -> void:
 				n.position.x += dir.x * passo
 				n.position.z += dir.y * passo
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.y), minf(1.0, dt * 10.0))
+				if tipo == "a" and p.get("stato", "") == "zattera" and _zattera_in_moto(p):
+					p["yaw_zat"] = atan2(dir.x, dir.y)
 			if piano.length() <= 0.01:
 				p["arrivato"] = true
 			var y := obb.y
@@ -989,7 +1038,7 @@ func _process(dt: float) -> void:
 						_inizio_voga(p)
 				elif p.get("acqua", false):
 					_suona_anim(p, "nuota")
-					y -= 0.12
+					y += IMMERSO_NUOTA
 				else:
 					_suona_anim(p, "corre")
 					y += 0.05 * absf(sin(_t * 14.0))
@@ -1007,10 +1056,13 @@ func _process(dt: float) -> void:
 					_suona_anim(p, "festa")
 				elif p.get("acqua", false):
 					_suona_anim(p, "galla")
-				elif not (p.get("voga", false) and _zattera_in_moto(p)):
+					y += IMMERSO_GALLA
+				elif p.get("stato", "") == "zattera":
+					# sulla zattera il remo è sempre in mano
+					if not p.get("voga", false):
+						_inizio_voga(p)
+				else:
 					_suona_anim(p, "fermo")
-				if p.get("acqua", false):
-					y -= 0.12
 			elif tipo == "c":
 				# a pelo d'acqua (o in volo) girando nell'esagono
 				var g: Array = p["giro"]
@@ -1036,8 +1088,21 @@ func _process(dt: float) -> void:
 			n.position.y = lerpf(n.position.y, y, minf(1.0, dt * 8.0))
 		# remata
 		if tipo == "a" and p.get("voga", false):
+			# il remo sta dal lato esterno della zattera (destra dell'esploratore se è sulla destra del centro)
+			var zk: String = p.get("zat", "")
+			if zk != "" and pezzi.has(zk):
+				if p.get("arrivato", true) and not _zattera_in_moto(p):
+					n.rotation.y = lerp_angle(n.rotation.y, p.get("yaw_zat", 0.0), minf(1.0, dt * 4.0))
+				var dx := Vector2(obb.x - pezzi[zk]["obb"].x, obb.z - pezzi[zk]["obb"].z)
+				var destra := Vector2(-cos(n.rotation.y), sin(n.rotation.y))
+				if dx.length() > 0.02:
+					p["lato"] = 1 if dx.dot(destra) >= 0.0 else -1
 			if _zattera_in_moto(p):
 				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 7.5
+				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
+			elif p.get("stato", "") == "zattera":
+				# zattera ferma: remo in acqua, appena mosso
+				p["fase_voga"] = PI * 0.45 + 0.3 * sin(_t * 1.3 + p["fase"])
 				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
 			else:
 				_suona_anim(p, "fermo")
@@ -1057,6 +1122,8 @@ func _process(dt: float) -> void:
 		# schiuma a pelo d'acqua
 		if p.has("schiuma"):
 			var sc: MeshInstance3D = p["schiuma"]
+			if tipo == "a":
+				sc.visible = p.get("acqua", false) and not p.has("salto")
 			sc.position = Vector3(n.position.x, 0.012, n.position.z)
 			var pul := 1.0 + 0.08 * sin(_t * 3.0 + p["fase"])
 			sc.scale = Vector3(pul, 0.08, pul)
@@ -1216,17 +1283,97 @@ func _particelle(pos: Vector3, col: Color, n: int, forza: float, vita: float) ->
 	get_tree().create_timer(vita + 0.3).timeout.connect(p.queue_free)
 
 
-func _fumo(c: int) -> void:
+## Il Vulcano: cono low poly di roccia basaltica con colate di lava che pulsano, cratere di lava che ribolle,
+## fontana di lava, fiamme, lapilli e fumo, e una luce arancione tenue che tremola. Emerge dal mare eruttando.
+func _vulcano(c: int, subito: bool) -> Node3D:
+	if not _mesh_cache.has("vulcano"):
+		_mesh_cache["vulcano"] = _mesh_vulcano()
+	var n := Node3D.new()
+	n.position = a3d(Dati.uv(c))
+	radice.add_child(n)
+	var cono := MeshInstance3D.new()
+	cono.mesh = _mesh_cache["vulcano"]
+	n.add_child(cono)
+	# lava nel cratere
+	var lago := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.085
+	cm.bottom_radius = 0.085
+	cm.height = 0.01
+	cm.radial_segments = 10
+	lago.mesh = cm
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded;
+void fragment() {
+	vec2 q = UV * 6.0;
+	float b = sin(q.x * 2.1 + TIME * 1.7) * sin(q.y * 2.4 - TIME * 1.3) + 0.5 * sin((q.x + q.y) * 3.0 + TIME * 2.6);
+	ALBEDO = mix(vec3(1.0, 0.32, 0.04), vec3(1.0, 0.85, 0.25), smoothstep(-0.2, 1.0, b));
+}
+"""
+	var ml := ShaderMaterial.new()
+	ml.shader = sh
+	lago.material_override = ml
+	lago.position.y = 0.535
+	n.add_child(lago)
+	var cima := Vector3(0, 0.56, 0)
+	# fontana di lava: gocce incandescenti che zampillano e ricadono sui fianchi
+	n.add_child(_emettitore(cima, 40, 1.2, Vector3.UP, 16.0, 1.4, 2.4, Vector3(0, -3.2, 0), 0.018, 0.04,
+		[Color(1.0, 0.95, 0.45), Color(1.0, 0.45, 0.06), Color(0.55, 0.1, 0.02)], false))
+	# fiamme sulla bocca del cratere
+	n.add_child(_emettitore(cima, 26, 0.45, Vector3.UP, 30.0, 0.25, 0.5, Vector3(0, 0.6, 0), 0.04, 0.09,
+		[Color(1.0, 0.9, 0.35), Color(1.0, 0.4, 0.05), Color(0.6, 0.08, 0.02, 0.0)], true))
+	# lapilli: scintille piccole e veloci
+	n.add_child(_emettitore(cima, 20, 0.9, Vector3.UP, 40.0, 1.6, 3.0, Vector3(0, -4.0, 0), 0.008, 0.016,
+		[Color(1.0, 1.0, 0.7), Color(1.0, 0.6, 0.1), Color(0.8, 0.2, 0.0)], false))
+	# fumo che sale
+	var fumo := _emettitore(cima + Vector3(0, 0.06, 0), 16, 3.2, Vector3.UP, 12.0, 0.15, 0.3, Vector3(0.05, 0.06, 0), 0.12, 0.3,
+		[Color(0.42, 0.38, 0.38, 0.55), Color(0.32, 0.3, 0.32, 0.35), Color(0.3, 0.3, 0.32, 0.0)], true)
+	n.add_child(fumo)
+	var luce := OmniLight3D.new()
+	luce.light_color = Color(1.0, 0.5, 0.15)
+	luce.omni_range = 1.3
+	luce.light_energy = 0.7
+	luce.position = cima + Vector3(0, 0.15, 0)
+	luce.shadow_enabled = false
+	n.add_child(luce)
+	var tw := create_tween().set_loops()
+	tw.tween_property(luce, "light_energy", 0.95, 0.18)
+	tw.tween_property(luce, "light_energy", 0.6, 0.27)
+	tw.tween_property(luce, "light_energy", 0.85, 0.12)
+	tw.tween_property(luce, "light_energy", 0.7, 0.3)
+	if not subito:
+		# emerge dal mare con un'eruzione
+		n.position.y = -0.55
+		var t2 := create_tween()
+		t2.tween_property(n, "position:y", 0.0, 1.1).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		t2.tween_callback(func():
+			_particelle(n.position + cima, Color(1.0, 0.5, 0.08), 50, 3.2, 1.1)
+			_particelle(n.position + cima, Color(0.25, 0.22, 0.22), 30, 2.0, 1.3))
+		_bolle(a3d(Dati.uv(c), 0.01), Dati.PASSO_X * L * 0.9, 1.4)
+	return n
+
+
+func _emettitore(pos: Vector3, quanti: int, vita: float, dir: Vector3, apertura: float, vmin: float, vmax: float,
+		gravita: Vector3, smin: float, smax: float, colori: Array, trasparente: bool) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
-	p.amount = 14
-	p.lifetime = 3.0
-	p.direction = Vector3.UP
-	p.spread = 12.0
-	p.initial_velocity_min = 0.15
-	p.initial_velocity_max = 0.3
-	p.gravity = Vector3(0.05, 0.05, 0)
-	p.scale_amount_min = 0.12
-	p.scale_amount_max = 0.3
+	p.amount = quanti
+	p.lifetime = vita
+	p.direction = dir
+	p.spread = apertura
+	p.initial_velocity_min = vmin
+	p.initial_velocity_max = vmax
+	p.gravity = gravita
+	p.scale_amount_min = smin
+	p.scale_amount_max = smax
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.04
+	var g := Gradient.new()
+	g.set_color(0, colori[0])
+	g.set_color(1, colori[2])
+	g.add_point(0.45, colori[1])
+	p.color_ramp = g
 	var sm := SphereMesh.new()
 	sm.radius = 0.5
 	sm.height = 1.0
@@ -1234,12 +1381,83 @@ func _fumo(c: int) -> void:
 	sm.rings = 3
 	p.mesh = sm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.35, 0.33, 0.36, 0.5)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if trasparente:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	p.material_override = m
-	p.position = a3d(Dati.uv(c), 0.1)
-	radice.add_child(p)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.position = pos
+	p.emitting = true
+	return p
+
+
+## Cono del vulcano: anelli irregolari, colate di lava (maschera nell'alfa del colore) e una conca per il cratere.
+func _mesh_vulcano() -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var seg := 16
+	var anelli := [[0.48, -0.03], [0.46, 0.05], [0.36, 0.2], [0.24, 0.4], [0.13, 0.56], [0.075, 0.51]]
+	var punti := []
+	for ri in anelli.size():
+		var giro := []
+		for k in seg:
+			var ang := TAU * k / seg + (0.0 if ri % 2 == 0 else PI / seg)
+			var r: float = anelli[ri][0] * (rng.randf_range(0.88, 1.1) if ri > 0 and ri < 5 else 1.0)
+			var h: float = anelli[ri][1] + (rng.randf_range(-0.02, 0.02) if ri > 0 and ri < 4 else 0.0)
+			giro.append(Vector3(cos(ang) * r, h, sin(ang) * r))
+		punti.append(giro)
+	var colate := {2: true, 7: true, 12: true}
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tri := func(a: Vector3, b: Vector3, d: Vector3, cc: Color) -> void:
+		var nrm := (d - a).cross(b - a).normalized()
+		for v in [a, b, d]:
+			st.set_color(cc)
+			st.set_normal(nrm)
+			st.add_vertex(v)
+	for ri in anelli.size() - 1:
+		for k in seg:
+			var a0: Vector3 = punti[ri][k]
+			var a1: Vector3 = punti[ri][(k + 1) % seg]
+			var b0: Vector3 = punti[ri + 1][k]
+			var b1: Vector3 = punti[ri + 1][(k + 1) % seg]
+			var g := rng.randf_range(0.36, 0.48)
+			var lava := 0.0
+			if colate.has(k) and ri >= 2 and ri <= 3:
+				lava = 1.0
+			elif colate.has(k) and ri == 1:
+				lava = 0.45
+			if ri == 4:
+				lava = 0.8          # bordo interno del cratere, illuminato dalla lava
+			var cc := Color(g * 1.15, g * 0.92, g * 0.85, lava)
+			tri.call(a0, a1, b1, cc)
+			tri.call(a0, b1, b0, cc)
+	var m := ArrayMesh.new()
+	st.commit(m)
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+varying float lava;
+varying vec3 pl;
+void vertex() {
+	lava = COLOR.a;
+	pl = VERTEX;
+}
+void fragment() {
+	vec3 roccia = pow(COLOR.rgb, vec3(2.2));
+	float scorre = 0.6 + 0.4 * sin(pl.y * 40.0 + TIME * 3.0 + pl.x * 7.0);
+	vec3 rosso = mix(vec3(0.9, 0.18, 0.02), vec3(1.0, 0.62, 0.1), scorre);
+	ALBEDO = mix(roccia, rosso, lava * 0.85);
+	EMISSION = rosso * lava * (0.7 + 0.5 * scorre);
+	ROUGHNESS = 0.95;
+}
+"""
+	var mt := ShaderMaterial.new()
+	mt.shader = sh
+	m.surface_set_material(0, mt)
+	return m
 
 # ------------------------------------------------------------------ telecamera e input
 
@@ -1333,3 +1551,116 @@ func _gui_input(e: InputEvent) -> void:
 				pitch += e.relative.y * 0.006
 			_aggiorna_cam()
 		accept_event()
+
+
+const SPECIE_SHADER := {"squalo": 0, "balena": 1, "serpente": 2, "kaiju": 3, "kraken": 4, "pterodattilo": 5}
+static var _shader_cre: Shader
+
+
+## Dà vita a una creatura senza scheletro con uno shader che ne deforma i vertici: lo squalo e la balena muovono
+## la coda e aprono la bocca, il serpente ondeggia e spalanca le fauci, il kaiju agita la coda e ruggisce, il kraken
+## muove i tentacoli e pulsa, lo pterodattilo sbatte le ali. Restituisce i materiali (per l'attacco: «furia»).
+static func anima_creatura(m: Node3D, specie: String) -> Array:
+	if _shader_cre == null:
+		_shader_cre = Shader.new()
+		_shader_cre.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D tex : source_color, filter_linear_mipmap;
+uniform vec4 colore : source_color = vec4(1.0);
+uniform int specie = 0;
+uniform vec3 bmin;
+uniform vec3 bsize = vec3(1.0);
+uniform float fase = 0.0;
+uniform float furia = 0.0;
+uniform float tempo_fisso = -1.0;
+
+float apertura(float t, float vel) {
+	return (0.5 + 0.5 * sin(t * 1.5 * vel)) * (0.35 + furia * 0.9);
+}
+
+void vertex() {
+	float t = (tempo_fisso >= 0.0 ? tempo_fisso : TIME) + fase;
+	float vel = 1.0 + furia * 2.0;
+	vec3 n = (VERTEX - bmin) / bsize;
+	vec3 p = VERTEX;
+	if (specie == 0 || specie == 1) {
+		float u = 1.0 - n.z;                      // 0 la testa, 1 la coda
+		float coda = u * u;
+		if (specie == 0) {
+			p.x += sin(t * 4.5 * vel - u * 4.0) * 0.13 * coda * bsize.z;
+		} else {
+			p.y += sin(t * 2.0 * vel - u * 3.0) * 0.09 * coda * bsize.z;
+			p.x += sin(t * 1.1 - u * 2.0) * 0.03 * coda * bsize.z;
+		}
+		float davanti = smoothstep(0.72, 1.0, n.z);
+		float sotto = 1.0 - smoothstep(0.28, 0.45, n.y);
+		p.y -= apertura(t, vel) * davanti * sotto * bsize.y * 0.3;
+	} else if (specie == 2) {
+		p.x += sin(t * 2.2 * vel + n.z * 6.0 + n.y * 3.0) * 0.05 * bsize.x * (1.0 - n.y * 0.5);
+		float collo = smoothstep(0.5, 1.0, n.y);
+		p.z += sin(t * 1.4) * 0.05 * bsize.z * collo;
+		float testa = smoothstep(0.62, 0.8, n.y) * smoothstep(0.6, 0.85, n.z);
+		float mascella = 1.0 - smoothstep(0.78, 0.86, n.y);
+		p.y -= apertura(t, vel) * testa * mascella * bsize.y * 0.12;
+	} else if (specie == 3) {
+		float c = clamp((0.42 - n.z) / 0.42, 0.0, 1.0);
+		p.x += sin(t * 2.2 * vel - c * 4.0) * 0.12 * pow(c, 1.5) * bsize.z;
+		p.x += sin(t * 1.3) * 0.025 * bsize.x * n.y;
+		float testa = smoothstep(0.65, 0.8, n.y) * smoothstep(0.72, 0.9, n.z);
+		float mascella = 1.0 - smoothstep(0.76, 0.84, n.y);
+		p.y -= apertura(t, vel) * testa * mascella * bsize.y * 0.1;
+	} else if (specie == 4) {
+		vec2 c = n.xz - vec2(0.5);
+		float ang = atan(c.x, c.y);
+		float tf = (1.0 - smoothstep(0.12, 0.55, n.y)) * clamp(length(c) * 2.2, 0.0, 1.0);
+		p.x += sin(t * 2.2 * vel + ang * 3.0 + n.y * 9.0) * 0.07 * bsize.x * tf;
+		p.z += cos(t * 2.0 * vel + ang * 3.0 + n.y * 9.0) * 0.07 * bsize.z * tf;
+		p.y += sin(t * 2.6 * vel + ang * 2.0) * 0.05 * bsize.y * tf;
+		float mantello = smoothstep(0.55, 1.0, n.y);
+		p.x += (n.x - 0.5) * bsize.x * 0.08 * sin(t * 1.6) * mantello;
+		p.z += (n.z - 0.5) * bsize.z * 0.08 * sin(t * 1.6) * mantello;
+	} else if (specie == 5) {
+		// le ali sono lungo z: si alzano e si abbassano attorno al corpo
+		float w = abs(n.z - 0.5) * 2.0;
+		float ala = smoothstep(0.12, 1.0, w);
+		float b = sin(t * 7.0 * vel);
+		p.y += b * 0.55 * pow(ala, 1.2) * bsize.z * 0.5;
+		p.z = mix(p.z, bmin.z + bsize.z * 0.5, ala * 0.12 * abs(b));
+		p.y += sin(t * 3.5) * 0.02 * bsize.y;
+	}
+	VERTEX = p;
+}
+
+void fragment() {
+	ALBEDO = texture(tex, UV).rgb * colore.rgb;
+	ROUGHNESS = 0.8;
+}
+"""
+	var mats := []
+	for c in m.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = c
+		var om := mi.mesh.surface_get_material(0)
+		var mat := ShaderMaterial.new()
+		mat.shader = _shader_cre
+		if om is BaseMaterial3D:
+			mat.set_shader_parameter("tex", (om as BaseMaterial3D).albedo_texture)
+			mat.set_shader_parameter("colore", (om as BaseMaterial3D).albedo_color)
+		var b := mi.get_aabb()
+		mat.set_shader_parameter("bmin", b.position)
+		mat.set_shader_parameter("bsize", b.size)
+		mat.set_shader_parameter("specie", SPECIE_SHADER.get(specie, 0))
+		mat.set_shader_parameter("fase", randf() * 10.0)
+		mi.material_override = mat
+		mats.append(mat)
+	return mats
+
+
+## La creatura attacca: muove coda, ali e bocca più in fretta e spalanca le fauci, poi si calma.
+func _infuria(cre: Dictionary) -> void:
+	for mat in cre.get("mat", []):
+		var m: ShaderMaterial = mat
+		m.set_shader_parameter("furia", 1.0)
+		var tw := create_tween()
+		tw.tween_interval(0.6)
+		tw.tween_method(func(v: float): m.set_shader_parameter("furia", v), 1.0, 0.0, 0.8)

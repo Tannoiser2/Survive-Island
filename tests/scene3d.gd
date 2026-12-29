@@ -91,6 +91,41 @@ func _prepara() -> void:
 	var scene := ["creature", "voga", "squalo", "balena", "affonda"] if solo == "" else [solo]
 	for sc in scene:
 		match sc:
+			"nuoto":
+				passi.append([t, func():
+					var z: Dictionary = s["zat"][0]
+					z["pos"] = w2
+					for i in 2:
+						var av: Dictionary = s["avv"][i]
+						av["pos"] = w2
+						av["st"] = "zattera"
+						av["z"] = 0
+					for i in [4, 5, 6]:
+						var av: Dictionary = s["avv"][i]
+						av["pos"] = w1 if i != 6 else _vicino(w2)
+						av["st"] = "acqua"
+					m.mostra(_nuova_foto(), true)
+					_inquadra(w1)
+					m.bersaglio = (m.a3d(Dati.uv(w1)) + m.a3d(Dati.uv(w2))) / 2.0
+					m.dist = 2.0
+					m.pitch = deg_to_rad(30)
+					m.yaw = deg_to_rad(-60)
+					m._aggiorna_cam()])
+				passi.append([t + 70, _scatta.bind("nuoto_a")])
+				passi.append([t + 95, _scatta.bind("nuoto_b")])
+				t += 110
+			"vulcano":
+				passi.append([t, func():
+					var c: int = _mare(1)
+					s["spec"][c] = "vulcano"
+					m.mostra(_nuova_foto())
+					_inquadra(c)
+					m.dist = 2.4
+					m.pitch = deg_to_rad(26)
+					m._aggiorna_cam()])
+				for k in 4:
+					passi.append([t + 20 + k * 25, _scatta.bind("vulcano_%d" % k)])
+				t += 130
 			"creature":
 				passi.append([t, func():
 					var tipi := {}
