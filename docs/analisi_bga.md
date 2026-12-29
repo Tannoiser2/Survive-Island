@@ -20,3 +20,16 @@ Mediana dei salvataggi: alla 20ª tessera tolta (primo quartile 14ª, ultimo 27�
 Correzioni fatte all'IA: premio per la vicinanza alla salvezza di ogni esploratore (una remata avvicina tutti
 quelli a bordo), crescente avvicinandosi (si finisce una zattera alla volta), mai negativo (un esploratore vivo vale
 sempre più di uno perso); si usano tutti i movimenti a meno che ogni mossa peggiori la situazione.
+
+## Partite a 3 e 4 giocatori
+
+| Misura | Migliori di BGA | Nostra IA prima | Nostra IA dopo |
+|---|---|---|---|
+| Vincitore a 3: punti (media) | 18-26 (23) | 15-24 (19) | 19-27 (23) |
+| Vincitore a 4: punti (media) | 19-24 (22) | 9-21 (16) | 17-21 (19) |
+| Esploratori salvati per partita a 3 / a 4 | 16 / 17 | 13 / 11 | 14 / 13 |
+
+A 3 giocatori tutti i salvataggi in zattera dei vincitori (44 su 44) avvengono su zattere condivise con esploratori
+avversari: con il pareggio si controlla la zattera, e chiunque remi porta in salvo anche gli altri.
+Correzioni: in più giocatori l'IA pensa soprattutto ai propri tesori (colpire gli altri aiuta i terzi) e considera
+le zattere condivise un passaggio verso la salvezza.

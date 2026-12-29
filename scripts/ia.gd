@@ -152,6 +152,10 @@ static func _distanza_effettiva(s: Dictionary, a: Dictionary, q: int) -> float:
 			var z = Motore.zat_in(s, a["pos"])
 			if z != null and Motore.controlla(s, z, q):
 				return d * 0.8
+			# zattera condivisa: chi la controlla la porta comunque verso la salvezza (a 3 e 4 giocatori i vincitori
+			# di BGA si salvano quasi sempre su zattere con esploratori avversari)
+			if z != null and s["giocatori"].size() > 2:
+				return d * 0.95 + 0.3
 			return d + 0.5
 		"acqua":
 			return d * 1.25 + 0.5
@@ -216,7 +220,11 @@ static func valuta(s: Dictionary, p: int) -> float:
 		best = maxf(best, e[i])
 		somma += e[i]
 	var media := somma / maxf(1.0, e.size() - 1)
-	return mio - 0.35 * best - 0.15 * media
+	# in due ogni punto tolto all'avversario vale quanto uno guadagnato; in più giocatori colpire gli altri
+	# favorisce soprattutto i terzi: i migliori di BGA lì pensano ai propri tesori
+	if e.size() == 2:
+		return mio - 0.35 * best - 0.15 * media
+	return mio - 0.18 * best - 0.04 * media
 
 
 ## Per ogni casella: quanto è pericolosa per nuotatori, zattere e chi sta sulla terra.
