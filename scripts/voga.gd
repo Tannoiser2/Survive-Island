@@ -124,6 +124,10 @@ static func sistema_animazioni(ap: AnimationPlayer) -> void:
 	if ap == null or ap.has_meta("sistemate"):
 		return
 	ap.set_meta("sistemate", true)
+	# «fiato» comincia con una corsa: si tiene solo la parte finale, quando l'esploratore si ferma ad ansimare
+	for nome in ap.get_animation_list():
+		if String(nome).ends_with("fiato"):
+			_ritaglia(ap.get_animation(nome), 0.68)
 	for nome in ap.get_animation_list():
 		var an := ap.get_animation(nome)
 		var base := String(nome).get_slice("/", String(nome).get_slice_count("/") - 1)
@@ -133,12 +137,14 @@ static func sistema_animazioni(ap: AnimationPlayer) -> void:
 			var n := an.track_get_key_count(t)
 			if n == 0:
 				continue
-			if an.track_get_type(t) == Animation.TYPE_POSITION_3D and base in ["fermo", "nuota", "galla", "festa"]:
+			if an.track_get_type(t) == Animation.TYPE_POSITION_3D and base in ["fermo", "fermo2", "fiato", "nuota", "galla", "festa"]:
 				var p0: Vector3 = an.track_get_key_value(t, 0)
+				if base == "fiato":
+					p0 = Vector3(0, 0, 8)      # dopo il taglio l'omino sarebbe rimasto dove finiva la corsa
 				for k in n:
 					var p: Vector3 = an.track_get_key_value(t, k)
 					an.track_set_key_value(t, k, Vector3(p0.x, p.y, p0.z))
-			elif an.track_get_type(t) == Animation.TYPE_ROTATION_3D and base in ["fermo", "galla"]:
+			elif an.track_get_type(t) == Animation.TYPE_ROTATION_3D and base in ["fermo", "fermo2", "fiato", "galla"]:
 				var media := 0.0
 				for k in n:
 					media += (an.track_get_key_value(t, k) as Quaternion).get_euler(EULER_ORDER_YXZ).y
@@ -146,3 +152,19 @@ static func sistema_animazioni(ap: AnimationPlayer) -> void:
 				for k in n:
 					var e := (an.track_get_key_value(t, k) as Quaternion).get_euler(EULER_ORDER_YXZ)
 					an.track_set_key_value(t, k, Quaternion.from_euler(Vector3(e.x, media, e.z)))
+
+
+
+## Toglie l'inizio di un'animazione (fino alla frazione «da» della durata) e anticipa il resto.
+static func _ritaglia(an: Animation, da: float) -> void:
+	var t0 := an.length * da
+	for t in an.get_track_count():
+		var k := an.track_get_key_count(t) - 1
+		while k >= 0:
+			var tk := an.track_get_key_time(t, k)
+			if tk < t0 - 0.0001:
+				an.track_remove_key(t, k)
+			k -= 1
+		for j in an.track_get_key_count(t):
+			an.track_set_key_time(t, j, an.track_get_key_time(t, j) - t0)
+	an.length = an.length - t0

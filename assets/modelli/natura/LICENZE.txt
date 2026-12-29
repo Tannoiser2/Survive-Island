@@ -1,3 +1,4 @@
 Modelli naturali gratuiti:
 - palmtree_*, bush*: Quaternius, Ultimate Stylized Nature (CC0) — https://quaternius.com
 - mountain_*, rock_*, hill_*, trees_*: Kay Lousberg, KayKit Medieval Hexagon Pack (CC0) — https://kaylousberg.com
+- vulcano.glb: modello di Stefano fatto con Meshy (Cartoon Volcano), alleggerito a 15 mila triangoli
