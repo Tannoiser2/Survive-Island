@@ -1,0 +1,6 @@
+.godot/
+build/
+*.tmp
+*.import
+assets/modelli/*.jpg
+assets/modelli/*.png

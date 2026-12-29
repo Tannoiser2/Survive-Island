@@ -1,0 +1,38 @@
+@font-face { font-family: 'Titolo'; src: url('../font/LuckiestGuy-Regular.ttf'); }
+@font-face { font-family: 'Pennarello'; src: url('../font/PermanentMarker-Regular.ttf'); }
+@font-face { font-family: 'Mano'; src: url('../font/PatrickHand-Regular.ttf'); }
+html, body { margin: 0; padding: 0; background: #0f2a63 url('../img/tabellone.jpg') center / cover fixed; color: #2c1d14; font-family: 'Mano', sans-serif; font-size: 19px; }
+#app { max-width: 660px; margin: 0 auto; padding: 8px 8px 30px; }
+.logo { display: block; width: min(420px, 86vw); margin: 18px auto 4px; border-radius: 14px; box-shadow: 0 6px 16px #0008; }
+.sotto { text-align: center; color: #fff1c2; font-family: 'Pennarello'; text-shadow: 0 2px 4px #000; }
+.box { background: #f3e3b5; border: 3px solid #6b4520; border-radius: 16px; padding: 12px 16px; margin: 10px 0; box-shadow: 0 4px 10px #0007; }
+.box h2, .box h3 { font-family: 'Pennarello'; color: #5b3486; margin: 4px 0 8px; }
+label { display: block; font-family: 'Pennarello'; color: #5b3486; }
+input { width: 100%; box-sizing: border-box; font: 24px 'Mano'; padding: 8px 10px; border: 2px solid #6b4520; border-radius: 10px; background: #fff6dc; }
+input.codice { text-transform: uppercase; letter-spacing: 8px; font-family: 'Titolo'; text-align: center; font-size: 34px; }
+button { font: 20px 'Pennarello'; color: #fff; background: #5b3486; border: 3px solid #3a1f5c; border-radius: 14px; padding: 10px 14px; margin: 5px 4px; cursor: pointer; box-shadow: 0 3px 0 #2a1545; }
+button:active { transform: translateY(2px); box-shadow: none; }
+button.legno { background: #8a5a2b; border-color: #4a2c12; box-shadow: 0 3px 0 #3a2008; }
+.box > button { width: 100%; margin: 12px 0 0; font-size: 24px; }
+.errore { color: #b3222e; min-height: 1.2em; margin-top: 6px; }
+.testa { display: flex; align-items: center; gap: 8px; background: #f3e3b5; border: 4px solid; border-radius: 14px; padding: 4px 10px; }
+.testa .io { width: 34px; height: 40px; object-fit: contain; }
+.testa b { font-family: 'Pennarello'; font-size: 22px; }
+.testa .vulc { margin-left: auto; font-family: 'Pennarello'; color: #b3222e; }
+.titolo { background: #fff6dc; border: 2px solid #6b4520; border-radius: 12px; margin: 8px 0; padding: 8px 10px; font-size: 21px; }
+.titolo.mio { background: #5b3486; color: #fff; border-color: #3a1f5c; font-family: 'Pennarello'; animation: pulsa 1.4s infinite; }
+@keyframes pulsa { 50% { box-shadow: 0 0 0 6px #ffd54a88; } }
+canvas { display: block; margin: 6px auto; border-radius: 12px; touch-action: none; box-shadow: 0 4px 10px #0008; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; }
+.chip { font: 26px 'Titolo'; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
+.chip img { width: 26px; height: 30px; object-fit: contain; }
+.chip.on { background: #ffd54a; color: #2c1d14; border-color: #b8860b; }
+.tessere { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 6px 0; }
+.tessera { width: 110px; opacity: 0.45; filter: drop-shadow(0 3px 4px #0008); }
+.tessera.usa { opacity: 1; animation: pulsa 1.4s infinite; border-radius: 30px; }
+.pulsanti { display: flex; flex-wrap: wrap; justify-content: center; }
+.mosse, .valori { text-align: center; color: #fff1c2; font-family: 'Pennarello'; text-shadow: 0 2px 3px #000; margin: 4px 0; }
+.diario { background: #f3e3b5cc; border-radius: 10px; padding: 6px 10px; font-size: 16px; margin-top: 8px; }
+.scegli { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center; z-index: 10; }
+.scegli .box { width: min(92vw, 480px); }
+.scegli button { display: block; width: 100%; margin: 6px 0; }
