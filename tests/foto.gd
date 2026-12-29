@@ -5,11 +5,15 @@ var sc := ""
 var out := ""
 var n := 0
 var scattata := false
+var vicino := false
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	sc = a[0]
 	out = a[1]
+	if sc == "vicino3d":
+		vicino = true
+		sc = "gioco3d"
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 
@@ -69,6 +73,12 @@ func _process(_d: float) -> bool:
 	if sc in ["gioco", "gioco3d"] and not main.s.is_empty() and main.s["turni"] >= 5 and main.s["dec"].get("k", "") == "azione" and main.s["dec"].get("chi", -1) == 0 and main.coda_anim.is_empty() and main.velocita == 1.0:
 		if not scattata:
 			_conta += 1
+			if vicino and _conta == 20 and main.mondo:
+				main.mondo.dist = 6.5
+				main.mondo.pitch = deg_to_rad(46)
+				main.mondo.yaw = deg_to_rad(20)
+				main.mondo.bersaglio = Vector3(-0.6, 0, 0.6)
+				main.mondo._aggiorna_cam()
 			if _conta == 50:
 				salva()
 	if sc == "fine" and not main.s.is_empty() and main.s["fine"] and main.coda_anim.is_empty():

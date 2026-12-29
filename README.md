@@ -27,3 +27,7 @@ Mr. Cuddington), realizzata in Godot 4 per la ludoteca di [tannoiser2.github.io]
 
 `tools/costruisci_web.sh` esporta in `build/web`. Il workflow `pages.yml` pubblica su GitHub Pages a mano o con un commit
 che contiene `[pubblica]`; la ludoteca raccoglie la scheda da `ludoteca/` e porta il gioco anche sulla versione privata.
+
+### Modelli naturali del 3D (gratuiti, CC0)
+- Palme e cespugli: Quaternius, *Ultimate Stylized Nature*
+- Montagne e rocce: Kay Lousberg, *KayKit Medieval Hexagon Pack*

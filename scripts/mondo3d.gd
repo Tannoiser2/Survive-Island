@@ -8,8 +8,19 @@ extends SubViewportContainer
 signal cella_cliccata(c: int)
 
 const L := 12.0                 # lato del tabellone in metri
-const ALTEZZE := {"spiaggia": 0.07, "foresta": 0.13, "montagna": 0.21}
-const COLORI_LATO := {"spiaggia": Color("d9b77a"), "foresta": Color("3d7a35"), "montagna": Color("5a4a6e")}
+const ALTEZZE := {"spiaggia": 0.10, "foresta": 0.17, "montagna": 0.25}
+## colori in stile low poly: cima, bordo smussato, fianco alto, fianco basso
+const COLORI := {
+	"spiaggia": [Color("ffd469"), Color("f2bd55"), Color("d99c45"), Color("a0723c")],
+	"foresta": [Color("58b23a"), Color("4b9a33"), Color("7b5a38"), Color("5e432a")],
+	"montagna": [Color("9a8fa6"), Color("85798f"), Color("6e6378"), Color("51475b")],
+}
+## quanto stanno sott'acqua le creature (frazione della loro altezza): si vede solo la parte a pelo d'acqua
+const IMMERSIONE := {"squalo": 0.6, "serpente": 0.4, "balena": 0.38, "kraken": 0.58, "kaiju": 0.3}
+## giri nell'esagono quando sono ferme: raggio (m) e velocità (rad/s)
+const GIRO := {"squalo": [0.17, 1.1], "serpente": [0.12, 0.7], "balena": [0.08, 0.45], "kraken": [0.0, 0.35], "kaiju": [0.05, 0.4], "pterodattilo": [0.24, 1.3]}
+const NATURA := ["palmtree_1", "palmtree_3", "palmtree_4", "bush", "bush_large", "bush_flowers", "mountain_a", "mountain_b",
+	"mountain_c", "rock_single_a", "rock_single_b", "rock_single_c", "rock_single_d", "rock_single_e"]
 const SCALA_AVV := 0.36
 const VEL := 2.2                # metri al secondo dei pezzi che si spostano
 
@@ -38,7 +49,7 @@ var _mosso := false
 var _tasto := 0
 var _t := 0.0
 
-var tessere := {}               # cella -> MeshInstance3D
+var tessere := {}               # cella -> MeshInstance3D (con le sue decorazioni)
 var speciali := {}
 var pezzi := {}                 # chiave -> {nodo, anim, obb, ...}
 var anelli := []
@@ -48,6 +59,10 @@ var _mod_zat: PackedScene
 var _mod_cre := {}
 var _mat_avv := {}
 var _tex_fronte := {}
+var _natura := {}
+var _mat_roccia: StandardMaterial3D
+var _morti := {}                # chiave pezzo -> come muore (dall'evento «morto»)
+var _zat_via := {}              # chiave zattera -> casella dove viene distrutta o rovesciata
 
 
 func _ready() -> void:
@@ -67,6 +82,9 @@ func _ready() -> void:
 	for t in Dati.CREATURE:
 		_mod_cre[t] = load("res://assets/modelli/%s.glb" % t)
 	_mod_cre["uovo"] = load("res://assets/modelli/uovo.glb")
+	for n in NATURA:
+		_natura[n] = load("res://assets/modelli/natura/%s.glb" % n)
+	_isole_salvataggio()
 	for t in Dati.ORDINE_TERRENI:
 		_tex_fronte[t] = load(Dati.immagine_fronte(t))
 	cam = Camera3D.new()
@@ -232,6 +250,194 @@ func _tessera(c: int, tipo: String, tex: Texture2D, alto: float, col: Color) -> 
 	radice.add_child(n)
 	return n
 
+
+## Tessera dell'isola in 3D: esagono in rilievo low poly (sabbia, prato, roccia) con palme, cespugli, rocce e
+## montagne ai bordi; il centro resta piano e libero per gli esploratori.
+func _terreno(c: int, tipo: String) -> MeshInstance3D:
+	if not _mesh_cache.has("t_" + tipo):
+		_mesh_cache["t_" + tipo] = _mesh_terreno(tipo, ALTEZZE[tipo])
+	var n := MeshInstance3D.new()
+	n.mesh = _mesh_cache["t_" + tipo]
+	n.position = a3d(Dati.uv(c))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = c * 7919 + 13
+	n.rotation.y = deg_to_rad(60 * rng.randi_range(0, 5))
+	radice.add_child(n)
+	_decora(n, tipo, rng)
+	return n
+
+
+func _mesh_terreno(tipo: String, alto: float) -> ArrayMesh:
+	var w := Dati.PASSO_X * 2.0 * L * 0.985
+	var R := w / sqrt(3.0)
+	var col: Array = COLORI[tipo]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(tipo)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# anelli concentrici: centro piano, anello interno piano, anello medio (rilievi), bordo smussato
+	var raggi := [0.0, 0.55, 0.82, 0.95, 1.0]
+	var anelli := []
+	for ri in raggi.size():
+		var giro := []
+		var passi := 6 if ri < 2 else 12
+		for k in passi:
+			var ang := deg_to_rad(360.0 * k / passi - 90.0)
+			# i punti a metà lato stanno più dentro (l'esagono non è un cerchio)
+			var rr: float = raggi[ri] * R * (1.0 if k % 2 == 0 or passi == 6 else cos(deg_to_rad(30)))
+			var h := alto
+			if ri == 2:
+				h += rng.randf_range(-0.006, 0.006) + (rng.randf_range(0.0, 0.05) if tipo == "montagna" else 0.0)
+			elif ri == 3:
+				h -= 0.012
+			elif ri == 4:
+				h -= 0.034
+			giro.append(Vector3(cos(ang) * rr, h, sin(ang) * rr))
+		anelli.append(giro)
+	var tinta := func(base: Color) -> Color:
+		var k := rng.randf_range(-0.05, 0.05)
+		return Color(clampf(base.r + k, 0, 1), clampf(base.g + k, 0, 1), clampf(base.b + k * 0.8, 0, 1))
+	var tri := func(a: Vector3, b: Vector3, d: Vector3, cc: Color) -> void:
+		var nrm := (d - a).cross(b - a).normalized()
+		if nrm.y < 0 and absf(nrm.y) > 0.2:
+			nrm = -nrm
+		for v in [a, b, d]:
+			st.set_color(cc)
+			st.set_normal(nrm)
+			st.add_vertex(v)
+	# centro
+	for k in 6:
+		tri.call(anelli[0][0], anelli[1][(k + 1) % 6], anelli[1][k], tinta.call(col[0]))
+	# dall'anello interno (6 punti) al medio (12 punti)
+	for k in 6:
+		var i0: Vector3 = anelli[1][k]
+		var i1: Vector3 = anelli[1][(k + 1) % 6]
+		var m0: Vector3 = anelli[2][k * 2]
+		var m1: Vector3 = anelli[2][k * 2 + 1]
+		var m2: Vector3 = anelli[2][(k * 2 + 2) % 12]
+		tri.call(i0, m1, m0, tinta.call(col[0]))
+		tri.call(i0, i1, m1, tinta.call(col[0]))
+		tri.call(i1, m2, m1, tinta.call(col[0]))
+	# corone esterne a 12 punti
+	for ri in [2, 3]:
+		for k in 12:
+			var a0: Vector3 = anelli[ri][k]
+			var a1: Vector3 = anelli[ri][(k + 1) % 12]
+			var b0: Vector3 = anelli[ri + 1][k]
+			var b1: Vector3 = anelli[ri + 1][(k + 1) % 12]
+			var cc: Color = tinta.call(col[0] if ri == 2 else col[1])
+			tri.call(a0, a1, b1, cc)
+			tri.call(a0, b1, b0, cc)
+	# fianchi: una fascia del colore del terreno e sotto la terra (o la roccia), fin sotto il tabellone
+	var bordo: Array = anelli[4]
+	for k in 12:
+		var p0: Vector3 = bordo[k]
+		var p1: Vector3 = bordo[(k + 1) % 12]
+		var q0 := Vector3(p0.x, p0.y - 0.03, p0.z)
+		var q1 := Vector3(p1.x, p1.y - 0.03, p1.z)
+		var r0 := Vector3(p0.x * 1.02, -0.03, p0.z * 1.02)
+		var r1 := Vector3(p1.x * 1.02, -0.03, p1.z * 1.02)
+		var c1: Color = tinta.call(col[2])
+		tri.call(p0, q1, p1, c1)
+		tri.call(p0, q0, q1, c1)
+		var c2: Color = tinta.call(col[3])
+		tri.call(q0, r1, q1, c2)
+		tri.call(q0, r0, r1, c2)
+	var m := ArrayMesh.new()
+	st.commit(m)
+	var mt := StandardMaterial3D.new()
+	mt.vertex_color_use_as_albedo = true
+	mt.vertex_color_is_srgb = true
+	mt.roughness = 0.92
+	mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.surface_set_material(0, mt)
+	return m
+
+
+## Mette un elemento naturale «nome» sulla tessera, in un angolo, alto (o largo) «misura» metri.
+func _metti(n: Node3D, nome: String, ang: float, dist: float, misura: float, per_altezza: bool, alto: float, rng: RandomNumberGenerator) -> void:
+	var sc: PackedScene = _natura.get(nome)
+	if sc == null:
+		return
+	var m: Node3D = sc.instantiate()
+	var box := _aabb(m)
+	if box.size == Vector3.ZERO:
+		return
+	var k := misura / maxf(0.001, box.size.y if per_altezza else maxf(box.size.x, box.size.z))
+	var h := Node3D.new()
+	h.add_child(m)
+	m.scale = Vector3.ONE * k
+	m.position = Vector3(-(box.position.x + box.size.x / 2) * k, -box.position.y * k, -(box.position.z + box.size.z / 2) * k)
+	h.position = Vector3(cos(ang) * dist, alto - 0.004, sin(ang) * dist)
+	# rocce e montagne KayKit nel grigio viola dell'isola, non bianche
+	if nome.begins_with("mountain") or nome.begins_with("rock"):
+		if not _mat_roccia:
+			_mat_roccia = StandardMaterial3D.new()
+			for mi in m.find_children("*", "MeshInstance3D", true, false):
+				var om = (mi as MeshInstance3D).mesh.surface_get_material(0)
+				if om is BaseMaterial3D:
+					_mat_roccia.albedo_texture = om.albedo_texture
+			_mat_roccia.albedo_color = Color(0.72, 0.66, 0.78)
+			_mat_roccia.roughness = 0.95
+		for mi in m.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = _mat_roccia
+	h.rotation.y = rng.randf() * TAU
+	n.add_child(h)
+
+
+func _decora(n: Node3D, tipo: String, rng: RandomNumberGenerator) -> void:
+	var w := Dati.PASSO_X * 2.0 * L
+	var R := w / sqrt(3.0)
+	var alto: float = ALTEZZE[tipo]
+	# sei posti, uno per angolo, in ordine casuale
+	var posti := [0, 1, 2, 3, 4, 5]
+	for i in 6:
+		var j := rng.randi_range(i, 5)
+		var t: int = posti[i]
+		posti[i] = posti[j]
+		posti[j] = t
+	var ang := func(i: int) -> float:
+		return deg_to_rad(60.0 * posti[i] - 90.0 + rng.randf_range(-12, 12))
+	var palme := ["palmtree_1", "palmtree_3", "palmtree_4"]
+	var rocce := ["rock_single_a", "rock_single_b", "rock_single_c", "rock_single_d", "rock_single_e"]
+	match tipo:
+		"spiaggia":
+			if rng.randf() < 0.7:
+				_metti(n, palme[rng.randi() % 3], ang.call(0), R * 0.68, rng.randf_range(0.5, 0.62), true, alto, rng)
+			_metti(n, rocce[rng.randi() % 5], ang.call(1), R * 0.72, rng.randf_range(0.07, 0.1), false, alto, rng)
+			if rng.randf() < 0.5:
+				_metti(n, rocce[rng.randi() % 5], ang.call(2), R * 0.74, rng.randf_range(0.05, 0.07), false, alto, rng)
+		"foresta":
+			_metti(n, palme[rng.randi() % 3], ang.call(0), R * 0.66, rng.randf_range(0.62, 0.75), true, alto, rng)
+			_metti(n, palme[rng.randi() % 3], ang.call(1), R * 0.68, rng.randf_range(0.55, 0.68), true, alto, rng)
+			_metti(n, palme[rng.randi() % 3], ang.call(2), R * 0.7, rng.randf_range(0.48, 0.6), true, alto, rng)
+			_metti(n, ["bush_large", "bush_flowers"][rng.randi() % 2], ang.call(3), R * 0.7, rng.randf_range(0.2, 0.26), false, alto, rng)
+			_metti(n, "bush", ang.call(4), R * 0.72, rng.randf_range(0.16, 0.2), false, alto, rng)
+			_metti(n, ["bush_large", "bush"][rng.randi() % 2], ang.call(5), R * 0.74, rng.randf_range(0.14, 0.18), false, alto, rng)
+		"montagna":
+			_metti(n, ["mountain_a", "mountain_b", "mountain_c"][rng.randi() % 3], ang.call(0), R * 0.55, rng.randf_range(0.48, 0.56), false, alto - 0.02, rng)
+			_metti(n, ["mountain_a", "mountain_b"][rng.randi() % 2], ang.call(1), R * 0.62, rng.randf_range(0.3, 0.36), false, alto - 0.02, rng)
+			_metti(n, rocce[rng.randi() % 5], ang.call(4), R * 0.7, rng.randf_range(0.1, 0.13), false, alto, rng)
+			_metti(n, rocce[rng.randi() % 5], ang.call(2), R * 0.72, rng.randf_range(0.08, 0.11), false, alto, rng)
+			_metti(n, rocce[rng.randi() % 5], ang.call(3), R * 0.74, rng.randf_range(0.06, 0.08), false, alto, rng)
+
+
+## Palme sulle quattro isole di salvataggio agli angoli, dietro gli esploratori in salvo.
+func _isole_salvataggio() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	var palme := ["palmtree_1", "palmtree_3", "palmtree_4"]
+	for ang in 4:
+		var verso := Vector2(1 if ang % 2 == 1 else -1, 1 if ang >= 2 else -1)
+		var base := a3d(Dati.uv(Dati.N + ang))
+		var h := Node3D.new()
+		h.position = base
+		radice.add_child(h)
+		for j in 4:
+			var off := Vector2(verso.x * rng.randf_range(0.45, 0.95), verso.y * rng.randf_range(0.45, 0.95))
+			_metti(h, palme[j % 3], atan2(off.y, off.x), off.length(), rng.randf_range(0.45, 0.6), true, 0.0, rng)
+
+
 # ------------------------------------------------------------------ aggiornamento dalla foto
 
 func mostra(nuova: Dictionary, subito := false) -> void:
@@ -244,16 +450,14 @@ func mostra(nuova: Dictionary, subito := false) -> void:
 		var c_e: bool = f["t"][i] == 1
 		if c_e and not tessere.has(c):
 			var t: String = s["terreni"][i]
-			tessere[c] = _tessera(c, t, _tex_fronte[t], ALTEZZE[t], COLORI_LATO[t])
+			tessere[c] = _terreno(c, t)
 		elif not c_e and tessere.has(c):
 			var n: MeshInstance3D = tessere[c]
 			tessere.erase(c)
 			if subito:
 				n.queue_free()
 			else:
-				var tw := create_tween()
-				tw.tween_property(n, "position:y", -0.3, 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-				tw.tween_callback(n.queue_free)
+				_affonda(n, c)
 	for k in f["s"]:
 		var c := int(k)
 		if not speciali.has(c):
@@ -273,17 +477,32 @@ func mostra(nuova: Dictionary, subito := false) -> void:
 		if not pezzi.has(k):
 			pezzi[k] = _crea_pezzo(k)
 			pezzi[k]["nodo"].position = obb
+			pezzi[k]["arrivato"] = true
 		var p: Dictionary = pezzi[k]
+		if p.has("obb") and p["obb"].distance_to(obb) > 0.01:
+			p["arrivato"] = false
 		p["obb"] = obb
 		p["cella"] = c
 		if subito:
 			p["nodo"].position = obb
-		_stato_pezzo(k, p)
+			p["arrivato"] = true
+		_stato_pezzo(k, p, subito)
 	for k in pezzi.keys():
 		if not visti.has(k):
 			_togli_pezzo(k)
+	_morti.clear()
+	_zat_via.clear()
 	_rifai_valori()
 	_rifai_evidenze()
+
+
+## Chiamata prima di mostrare la foto di un evento: dice come sparisce chi sparisce.
+func prepara_evento(e: Dictionary) -> void:
+	match e.get("k", ""):
+		"morto":
+			_morti["a%d" % e["id"]] = {"causa": e.get("causa", ""), "c": e.get("da", -1)}
+		"zattera_via":
+			_zat_via["z%d" % e["z"]] = {"c": e.get("da", -1)}
 
 
 func _cella_di(k: String) -> int:
@@ -306,27 +525,24 @@ func _cella_di(k: String) -> int:
 func _crea_pezzo(k: String) -> Dictionary:
 	var i := int(k.substr(1))
 	var n: Node3D
-	var p := {"anim": null, "tipo": k.substr(0, 1)}
+	var p := {"anim": null, "tipo": k.substr(0, 1), "fase": randf() * TAU}
 	match k.substr(0, 1):
 		"a":
 			n = Node3D.new()
 			var col: String = s["avv"][i]["col"]
 			var m: Node3D = _mod_avv.instantiate()
 			m.scale = Vector3.ONE * SCALA_AVV
-			n.add_child(m)
+			var perno := Node3D.new()       # serve al tuffo: il modello salta e fa la capriola dentro il perno
+			perno.add_child(m)
+			n.add_child(perno)
 			_tingi(m, col)
-			var base := MeshInstance3D.new()
-			var cy := CylinderMesh.new()
-			cy.top_radius = 0.16
-			cy.bottom_radius = 0.17
-			cy.height = 0.03
-			base.mesh = cy
-			base.material_override = _mat(Dati.TINTE[col])
-			base.position.y = 0.015
-			n.add_child(base)
-			p["modello"] = m
+			p["modello"] = perno
 			p["anim"] = _trova_anim(m)
-			p["base"] = base
+			Voga.sistema_animazioni(p["anim"])
+			var sks := m.find_children("*", "Skeleton3D", true, false)
+			if not sks.is_empty():
+				p["sk"] = sks[0]
+				p["remo"] = Voga.crea_remo(sks[0])
 			if s["avv"][i]["v"] == 0:
 				var cuore := Label3D.new()
 				cuore.text = "BFF"
@@ -334,7 +550,7 @@ func _crea_pezzo(k: String) -> Dictionary:
 				cuore.font_size = 40
 				cuore.pixel_size = 0.003
 				cuore.rotation_degrees = Vector3(-90, 0, 0)
-				cuore.position = Vector3(0, 0.035, 0.0)
+				cuore.position = Vector3(0, 0.012, 0.12)
 				cuore.modulate = Color.WHITE
 				cuore.outline_modulate = Color(0.3, 0.05, 0.1)
 				n.add_child(cuore)
@@ -345,15 +561,22 @@ func _crea_pezzo(k: String) -> Dictionary:
 			var m: Node3D = _mod_zat.instantiate()
 			n.add_child(m)
 			_adatta(m, Dati.PASSO_X * 2.0 * L * 0.75, false)
+			p["modello"] = m
 		"c":
 			n = Node3D.new()
 			var t: String = s["cre"][i]["tipo"]
 			var m: Node3D = _mod_cre[t].instantiate()
 			n.add_child(m)
 			_adatta(m, Dati.PASSO_X * 2.0 * L * (0.95 if t in ["kaiju", "balena", "serpente", "kraken"] else 0.8), true)
+			p["specie"] = t
 			p["galleggia"] = not (t in ["kaiju", "pterodattilo"])
 			p["vola"] = t == "pterodattilo"
 			p["modello"] = m
+			p["alt"] = _aabb(n).size.y
+			p["giro"] = GIRO.get(t, [0.1, 0.6])
+			p["verso"] = 1.0 if randf() < 0.5 else -1.0
+			if t != "pterodattilo":
+				p["schiuma"] = _anello_schiuma(0.34 if t in ["balena", "kraken", "serpente", "kaiju"] else 0.22)
 			n.scale = Vector3.ONE * 0.01
 			create_tween().tween_property(n, "scale", Vector3.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		"u":
@@ -364,6 +587,26 @@ func _crea_pezzo(k: String) -> Dictionary:
 	radice.add_child(n)
 	p["nodo"] = n
 	return p
+
+
+## Anello di schiuma bianca a pelo d'acqua (attorno alle creature).
+func _anello_schiuma(r: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r * 0.72
+	tm.outer_radius = r
+	tm.rings = 16
+	tm.ring_segments = 4
+	mi.mesh = tm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1, 1, 1, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	mi.scale = Vector3(1, 0.08, 1)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	radice.add_child(mi)
+	return mi
 
 
 ## Scala un modello perché la sua base sia larga «larg» metri e lo appoggia sul piano.
@@ -405,19 +648,43 @@ func _trova_anim(n: Node) -> AnimationPlayer:
 	return l[0] if not l.is_empty() else null
 
 
-func _suona_anim(p: Dictionary, nome: String) -> void:
+func _suona_anim(p: Dictionary, nome: String, velocita := 1.0) -> void:
 	var ap: AnimationPlayer = p.get("anim")
 	if ap == null:
 		return
 	if p.get("anim_ora", "") == nome:
 		return
+	if p.get("voga", false):
+		_fine_voga(p)
 	for a in ap.get_animation_list():
 		if a.ends_with(nome):
 			var an := ap.get_animation(a)
-			an.loop_mode = Animation.LOOP_NONE if nome == "festa" else Animation.LOOP_LINEAR
+			an.loop_mode = Animation.LOOP_NONE if nome in ["festa", "morte"] else Animation.LOOP_LINEAR
 			ap.play(a, 0.25)
+			# ognuno ha il suo ritmo e il suo punto di partenza: mai tutti all'unisono
+			var ciclo := nome in ["fermo", "galla", "nuota"]
+			ap.speed_scale = velocita * (randf_range(0.82, 1.15) if ciclo else 1.0)
+			if ciclo:
+				ap.seek(randf() * an.length, true)
 			p["anim_ora"] = nome
 			return
+
+
+func _inizio_voga(p: Dictionary) -> void:
+	var ap: AnimationPlayer = p.get("anim")
+	if ap == null or not p.has("sk"):
+		return
+	ap.stop()
+	p["voga"] = true
+	p["anim_ora"] = "voga"
+
+
+func _fine_voga(p: Dictionary) -> void:
+	p["voga"] = false
+	if p.has("remo"):
+		p["remo"].visible = false
+	if p.has("sk"):
+		p["sk"].reset_bone_poses()
 
 
 ## Colora la camicia bianca dell'esploratore con il colore del giocatore (il resto del modello resta com'è).
@@ -453,12 +720,23 @@ void fragment() {
 			mi.set_surface_override_material(si, _mat_avv[chiave])
 
 
-func _stato_pezzo(k: String, p: Dictionary) -> void:
+func _stato_pezzo(k: String, p: Dictionary, subito := false) -> void:
 	if p["tipo"] != "a":
 		return
 	var a: Array = f["a"][int(k.substr(1))]
+	var prima: String = p.get("stato", "")
 	p["acqua"] = a[1] == "acqua"
 	p["salvo"] = a[1] == "salvo"
+	p["stato"] = a[1]
+	p["zat"] = "z%d" % a[2] if a[1] == "zattera" and a[2] >= 0 else ""
+	# il posto sulla zattera decide da che lato rema
+	if a[1] == "zattera" and pezzi.has(p["zat"]):
+		var dx: float = p["obb"].x - pezzi[p["zat"]]["obb"].x
+		p["lato"] = 1 if dx <= 0.0 else -1
+	# tuffo (dalla terra o dalla zattera in acqua): un salto ad arco, con la capriola se la zattera si rovescia
+	if not subito and a[1] == "acqua" and prima in ["isola", "zattera"]:
+		p["salto"] = 0.0
+		p["capriola"] = prima == "zattera" and not _zat_via.is_empty()
 
 
 func _togli_pezzo(k: String) -> void:
@@ -468,16 +746,204 @@ func _togli_pezzo(k: String) -> void:
 	if etichette.has(k):
 		etichette[k].queue_free()
 		etichette.erase(k)
+	if p.has("schiuma"):
+		p["schiuma"].queue_free()
+	if _morti.has(k):
+		_morte(p, _morti[k])
+		return
+	if _zat_via.has(k):
+		_zattera_via(p, _zat_via[k])
+		return
 	var tw := create_tween()
 	tw.tween_property(n, "position:y", n.position.y - 0.4, 0.5)
 	tw.parallel().tween_property(n, "scale", Vector3.ONE * 0.05, 0.5)
 	tw.tween_callback(n.queue_free)
 
 
-func in_movimento() -> bool:
+## La creatura di tipo «specie» nella casella c (se c'è).
+func _creatura_in(c: int, specie: String) -> Dictionary:
 	for k in pezzi:
 		var p: Dictionary = pezzi[k]
-		if p["nodo"].position.distance_to(p["obb"]) > 0.02:
+		if p["tipo"] == "c" and p.get("cella", -2) == c and (specie == "" or p.get("specie", "") == specie):
+			return p
+	return {}
+
+
+## Come muore un esploratore: la creatura scatta verso di lui e lo azzanna, lo inghiotte o lo trascina giù;
+## lo pterodattilo lo porta via in volo, il vortice lo risucchia, il vulcano lo scaglia in aria.
+func _morte(p: Dictionary, info: Dictionary) -> void:
+	var n: Node3D = p["nodo"]
+	var causa: String = info.get("causa", "")
+	var cre := _creatura_in(info.get("c", -1), causa)
+	var dove := n.position
+	if p.get("voga", false):
+		_fine_voga(p)
+	# la creatura scatta sulla preda e torna al suo posto
+	if not cre.is_empty():
+		var cn: Node3D = cre["nodo"]
+		cre["attacco"] = 1.0
+		var da := cn.position
+		var verso := Vector3(dove.x - da.x, 0, dove.z - da.z)
+		if verso.length() > 0.01:
+			cn.rotation.y = atan2(verso.x, verso.z)
+		var tw := create_tween()
+		tw.tween_property(cn, "position", Vector3(dove.x, da.y + (0.2 if causa == "squalo" else 0.05), dove.z), 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		tw.tween_interval(0.25)
+		tw.tween_property(cn, "position", da, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var tw2 := create_tween()
+	match causa:
+		"pterodattilo":
+			_suona_anim(p, "galla", 2.2)
+			tw2.tween_interval(0.3)
+			tw2.tween_property(n, "position", dove + Vector3(randf_range(-1.5, 1.5), 2.2, -1.2), 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw2.parallel().tween_property(n, "scale", Vector3.ONE * 0.2, 1.0)
+		"vortice":
+			_suona_anim(p, "galla", 2.5)
+			tw2.tween_property(n, "rotation:y", n.rotation.y + TAU * 3, 1.1)
+			tw2.parallel().tween_property(n, "position:y", dove.y - 0.6, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw2.parallel().tween_property(n, "scale", Vector3.ONE * 0.3, 1.1)
+			_bolle(dove, 0.25, 1.0)
+		"vulcano":
+			_suona_anim(p, "morte")
+			tw2.tween_property(n, "position", dove + Vector3(randf_range(-0.6, 0.6), 1.4, randf_range(-0.6, 0.6)), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw2.parallel().tween_property(n, "rotation:x", TAU, 1.1)
+			tw2.tween_property(n, "position:y", -0.5, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw2.parallel().tween_property(n, "scale", Vector3.ONE * 0.4, 0.55)
+		"serpente":
+			_suona_anim(p, "morte")
+			tw2.tween_interval(0.25)
+			var bocca: Vector3 = (cre["nodo"].position if not cre.is_empty() else dove) + Vector3(0, 0.2, 0)
+			tw2.tween_property(n, "position", bocca, 0.3)
+			tw2.parallel().tween_property(n, "scale", Vector3.ONE * 0.05, 0.35)
+			tw2.tween_callback(func(): _particelle(bocca, Color(0.85, 0.95, 1.0), 26, 1.6, 0.6))
+		_:
+			# squalo, kraken e ogni altra causa: si dibatte e viene trascinato sotto, con bolle e schiuma rossastra
+			var in_acqua: bool = p.get("acqua", false)
+			_suona_anim(p, "galla" if in_acqua else "morte", 2.8 if in_acqua else 1.0)
+			tw2.tween_interval(0.28)
+			tw2.tween_callback(func():
+				_particelle(dove + Vector3(0, 0.05, 0), Color(0.75, 0.12, 0.1), 22, 1.4, 0.7)
+				_particelle(dove + Vector3(0, 0.05, 0), Color(0.9, 0.97, 1.0), 26, 1.8, 0.7))
+			if causa == "kraken":
+				tw2.tween_property(n, "rotation:y", n.rotation.y + TAU * 1.5, 0.8)
+				tw2.parallel().tween_property(n, "position:y", dove.y - 0.7, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			else:
+				tw2.tween_property(n, "rotation:z", 0.9, 0.25)
+				tw2.tween_property(n, "position:y", dove.y - 0.6, 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			_bolle(dove, 0.2, 1.2)
+	tw2.tween_callback(n.queue_free)
+
+
+## La zattera sparisce: la balena la rovescia, il kaiju e il serpente la sfasciano, il vortice la risucchia.
+func _zattera_via(p: Dictionary, info: Dictionary) -> void:
+	var n: Node3D = p["nodo"]
+	var c: int = info.get("c", -1)
+	var dove := n.position
+	var tw := create_tween()
+	var balena := _creatura_in(c, "balena")
+	var rompe := _creatura_in(c, "kaiju")
+	if rompe.is_empty():
+		rompe = _creatura_in(c, "serpente")
+	if not balena.is_empty():
+		var verso := 1.0 if randf() < 0.5 else -1.0
+		balena["attacco"] = 0.8
+		tw.tween_property(n, "position:y", dove.y + 0.25, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(n, "rotation:z", PI * verso, 0.55)
+		tw.tween_property(n, "position:y", dove.y - 0.02, 0.2)
+		tw.tween_callback(func(): _particelle(dove, Color(0.9, 0.97, 1.0), 30, 1.8, 0.7))
+		tw.tween_interval(0.35)
+		tw.tween_property(n, "position:y", dove.y - 0.4, 0.6)
+	elif not rompe.is_empty():
+		rompe["attacco"] = 0.8
+		tw.tween_interval(0.2)
+		tw.tween_property(n, "scale", Vector3(1.3, 0.3, 1.3), 0.15)
+		tw.tween_callback(func():
+			_particelle(dove + Vector3(0, 0.05, 0), Color(0.55, 0.36, 0.18), 34, 2.2, 0.9)
+			_particelle(dove, Color(0.9, 0.97, 1.0), 24, 1.6, 0.7))
+		tw.tween_property(n, "scale", Vector3.ONE * 0.05, 0.25)
+		tw.parallel().tween_property(n, "position:y", dove.y - 0.3, 0.25)
+	else:
+		tw.tween_property(n, "rotation:y", n.rotation.y + TAU * 2, 1.0)
+		tw.parallel().tween_property(n, "position:y", dove.y - 0.5, 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_bolle(dove, 0.3, 1.0)
+	tw.tween_callback(n.queue_free)
+
+
+## Una tessera che sprofonda: trema, il mare ribolle tutto attorno, si inclina e affonda con le sue palme.
+func _affonda(n: Node3D, c: int) -> void:
+	var base := n.position
+	var tw := create_tween()
+	tw.tween_method(func(k: float):
+		n.position = base + Vector3(sin(k * 70.0) * 0.025, 0, cos(k * 55.0) * 0.025), 0.0, 1.0, 0.45)
+	var inclina := Vector3(randf_range(-0.25, 0.25), n.rotation.y, randf_range(-0.25, 0.25))
+	tw.tween_property(n, "position", base + Vector3(0, -0.5, 0), 1.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(n, "rotation", inclina, 1.25)
+	tw.tween_callback(n.queue_free)
+	var pos := a3d(Dati.uv(c), 0.01)
+	_bolle(pos, Dati.PASSO_X * L * 0.95, 1.9)
+	# chiazza di schiuma che si allarga e svanisce
+	var sc := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = Dati.PASSO_X * L * 1.05
+	cm.bottom_radius = cm.top_radius
+	cm.height = 0.004
+	cm.radial_segments = 6
+	sc.mesh = cm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.93, 0.98, 1.0, 0.0)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sc.material_override = m
+	sc.rotation.y = deg_to_rad(30)
+	sc.position = pos
+	sc.scale = Vector3.ONE * 0.7
+	sc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	radice.add_child(sc)
+	var t2 := create_tween()
+	t2.tween_property(m, "albedo_color:a", 0.88, 0.5)
+	t2.parallel().tween_property(sc, "scale", Vector3(1.0, 1, 1.0), 1.2)
+	t2.tween_callback(func(): _particelle(pos, Color(0.9, 0.97, 1.0), 40, 2.2, 0.8))
+	t2.tween_property(sc, "scale", Vector3(1.35, 1, 1.35), 1.4)
+	t2.parallel().tween_property(m, "albedo_color:a", 0.0, 1.4)
+	t2.tween_callback(sc.queue_free)
+
+
+## Il mare che ribolle: bolle bianche che salgono e scoppiano per «durata» secondi in un raggio.
+func _bolle(pos: Vector3, raggio: float, durata: float) -> void:
+	var p := CPUParticles3D.new()
+	p.amount = int(clampf(raggio * 260.0, 50, 150))
+	p.lifetime = 0.7
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = raggio
+	p.direction = Vector3.UP
+	p.spread = 25.0
+	p.initial_velocity_min = 0.25
+	p.initial_velocity_max = 0.7
+	p.gravity = Vector3(0, -0.6, 0)
+	p.scale_amount_min = 0.035
+	p.scale_amount_max = 0.1
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 6
+	sm.rings = 3
+	p.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.92, 0.98, 1.0, 0.85)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	p.material_override = m
+	p.scale = Vector3(1, 0.35, 1)
+	p.position = pos
+	radice.add_child(p)
+	p.emitting = true
+	get_tree().create_timer(durata).timeout.connect(func(): p.emitting = false)
+	get_tree().create_timer(durata + 0.8).timeout.connect(p.queue_free)
+
+
+func in_movimento() -> bool:
+	for k in pezzi:
+		if not pezzi[k].get("arrivato", true):
 			return true
 	return false
 
@@ -499,38 +965,104 @@ func _process(dt: float) -> void:
 		var p: Dictionary = pezzi[k]
 		var n: Node3D = p["nodo"]
 		var obb: Vector3 = p["obb"]
+		var tipo: String = p["tipo"]
+		if tipo == "c" and p.get("attacco", 0.0) > 0.0:
+			# la creatura sta attaccando: la muove il suo tween
+			p["attacco"] -= dt
+			continue
 		var d := obb - n.position
 		var piano := Vector2(d.x, d.z)
-		if piano.length() > 0.01:
+		if not p.get("arrivato", true):
 			var passo := minf(piano.length(), VEL * dt)
-			var dir := piano.normalized()
-			n.position.x += dir.x * passo
-			n.position.z += dir.y * passo
-			n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.y), minf(1.0, dt * 10.0))
-			if p["tipo"] == "a":
-				_suona_anim(p, "nuota" if p.get("acqua", false) else "corre")
-			# piccolo saltello sulla terra, salita dolce sul rilievo
-			n.position.y = lerpf(n.position.y, obb.y + (0.05 * absf(sin(_t * 14.0)) if p["tipo"] == "a" and not p.get("acqua", false) else 0.0), minf(1.0, dt * 12.0))
-		else:
-			n.position.x = obb.x
-			n.position.z = obb.z
+			if piano.length() > 0.001:
+				var dir := piano.normalized()
+				n.position.x += dir.x * passo
+				n.position.z += dir.y * passo
+				n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.y), minf(1.0, dt * 10.0))
+			if piano.length() <= 0.01:
+				p["arrivato"] = true
 			var y := obb.y
-			if p["tipo"] == "a":
+			if tipo == "a":
+				if p.get("stato", "") == "zattera" and _zattera_in_moto(p):
+					# sulla zattera che si muove si rema
+					if not p.get("voga", false):
+						_inizio_voga(p)
+				elif p.get("acqua", false):
+					_suona_anim(p, "nuota")
+					y -= 0.12
+				else:
+					_suona_anim(p, "corre")
+					y += 0.05 * absf(sin(_t * 14.0))
+			elif tipo == "c":
+				p["giro_k"] = 0.0
+				y = _quota_creatura(p, obb.y)
+			n.position.y = lerpf(n.position.y, y, minf(1.0, dt * 12.0))
+		else:
+			var y := obb.y
+			if tipo == "a":
+				n.position.x = obb.x
+				n.position.z = obb.z
 				if p.get("festa", 0.0) > 0.0:
 					p["festa"] -= dt
 					_suona_anim(p, "festa")
-				else:
-					_suona_anim(p, "nuota" if p.get("acqua", false) else "fermo")
+				elif p.get("acqua", false):
+					_suona_anim(p, "galla")
+				elif not (p.get("voga", false) and _zattera_in_moto(p)):
+					_suona_anim(p, "fermo")
 				if p.get("acqua", false):
 					y -= 0.12
-			elif p.get("vola", false):
-				y += 0.45 + 0.06 * sin(_t * 2.0 + float(k.hash() % 10))
-			elif p.get("galleggia", false):
-				y += 0.02 * sin(_t * 1.6 + float(k.hash() % 10))
-				n.rotation.z = 0.04 * sin(_t * 1.1 + float(k.hash() % 7))
+			elif tipo == "c":
+				# a pelo d'acqua (o in volo) girando nell'esagono
+				var g: Array = p["giro"]
+				p["fase"] += dt * float(g[1]) * float(p["verso"])
+				p["giro_k"] = minf(1.0, p.get("giro_k", 0.0) + dt * 0.8)
+				var r: float = float(g[0]) * float(p["giro_k"])
+				var ang: float = p["fase"]
+				var tang := Vector2(-sin(ang), cos(ang)) * float(p["verso"])
+				if r > 0.01:
+					n.rotation.y = lerp_angle(n.rotation.y, atan2(tang.x, tang.y), minf(1.0, dt * 4.0))
+				else:
+					n.rotation.y += dt * float(g[1]) * 0.5
+				n.position.x = lerpf(n.position.x, obb.x + cos(ang) * r, minf(1.0, dt * 6.0))
+				n.position.z = lerpf(n.position.z, obb.z + sin(ang) * r, minf(1.0, dt * 6.0))
+				y = _quota_creatura(p, obb.y)
+				if p.get("vola", false):
+					n.rotation.z = lerpf(n.rotation.z, -0.35 * float(p["verso"]), minf(1.0, dt * 3.0))
+				else:
+					n.rotation.z = 0.05 * sin(_t * 1.3 + p["fase"])
+			else:
+				n.position.x = obb.x
+				n.position.z = obb.z
 			n.position.y = lerpf(n.position.y, y, minf(1.0, dt * 8.0))
-		if p["tipo"] == "z":
+		# remata
+		if tipo == "a" and p.get("voga", false):
+			if _zattera_in_moto(p):
+				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 7.5
+				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
+			else:
+				_suona_anim(p, "fermo")
+		# tuffo ad arco
+		if tipo == "a" and p.has("salto"):
+			p["salto"] += dt / 0.5
+			var s2: float = p["salto"]
+			var mod: Node3D = p["modello"]
+			if s2 >= 1.0:
+				p.erase("salto")
+				mod.rotation.x = 0.0
+				mod.position.y = 0.0
+			else:
+				mod.position.y = sin(s2 * PI) * 0.28
+				if p.get("capriola", false):
+					mod.rotation.x = s2 * TAU
+		# schiuma a pelo d'acqua
+		if p.has("schiuma"):
+			var sc: MeshInstance3D = p["schiuma"]
+			sc.position = Vector3(n.position.x, 0.012, n.position.z)
+			var pul := 1.0 + 0.08 * sin(_t * 3.0 + p["fase"])
+			sc.scale = Vector3(pul, 0.08, pul)
+		if tipo == "z":
 			n.rotation.z = 0.03 * sin(_t * 1.3 + float(k.hash() % 9))
+			n.rotation.x = 0.025 * sin(_t * 1.1 + float(k.hash() % 5))
 	for a in anelli:
 		var mi: MeshInstance3D = a
 		mi.transparency = 0.25 + 0.2 * sin(_t * 5.0)
@@ -539,6 +1071,19 @@ func _process(dt: float) -> void:
 		if pezzi.has(k):
 			var n: Node3D = pezzi[k]["nodo"]
 			etichette[k].position = Vector3(n.position.x, maxf(0.03, n.position.y + 0.03), n.position.z + 0.24)
+
+
+func _zattera_in_moto(p: Dictionary) -> bool:
+	var zat: String = p.get("zat", "")
+	return zat != "" and pezzi.has(zat) and not pezzi[zat].get("arrivato", true)
+
+
+## Altezza di una creatura: in volo, a guado (kaiju) o mezza sott'acqua, con un leggero beccheggio.
+func _quota_creatura(p: Dictionary, base: float) -> float:
+	if p.get("vola", false):
+		return base + 0.5 + 0.07 * sin(_t * 2.0 + p["fase"])
+	var alt: float = p.get("alt", 0.3)
+	return base - alt * float(IMMERSIONE.get(p.get("specie", ""), 0.4)) + 0.015 * sin(_t * 1.7 + p["fase"] * 3.0)
 
 # ------------------------------------------------------------------ evidenze e valori
 
@@ -632,6 +1177,9 @@ func effetto(tipo: String, c: int, durata := 1.0, dati := {}) -> void:
 				radice.add_child(n)
 				var tw := create_tween()
 				n.rotation.z = PI
+				n.scale = Vector3.ONE * 0.01
+				tw.tween_interval(0.55)
+				tw.tween_property(n, "scale", Vector3.ONE, 0.01)
 				tw.tween_property(n, "position:y", pos.y + 1.1, 0.4)
 				tw.parallel().tween_property(n, "rotation:z", 0.0, 0.45)
 				tw.tween_interval(0.6)

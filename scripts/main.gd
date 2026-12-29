@@ -9,6 +9,8 @@ const TIPI_POSTO := ["Umano", "IA Mozzo", "IA Navigatore", "IA Capitano", "Nessu
 const DURATE := {"avv": 0.42, "zattera": 0.45, "cre": 0.55, "cre_nuova": 0.7, "tessera": 1.25, "dado": 1.0, "morto": 0.55,
 	"salvo": 0.6, "schiera": 0.12, "zattera_nuova": 0.25, "vortice": 1.0, "vulcano": 1.3, "spinto": 0.45, "turno": 0.35,
 	"abilita": 0.7, "uovo": 0.5, "piranha": 0.6, "zattera_via": 0.4, "cre_via": 0.4, "uovo_via": 0.3, "fine": 0.3}
+## in 3D alcune animazioni (morti, zattere rovesciate, tessere che affondano) hanno bisogno di più tempo
+const DURATE_3D := {"morto": 1.25, "zattera_via": 1.0, "tessera": 1.9}
 
 var s: Dictionary = {}
 var rete: Rete
@@ -724,9 +726,11 @@ func _riproduci(e: Dictionary) -> void:
 	var k: String = e["k"]
 	if e.has("f"):
 		storia.append({"k": k, "f": e["f"]})
+		if mondo:
+			mondo.prepara_evento(e)
 		for v in _viste():
 			v.mostra(e["f"])
-	attesa = DURATE.get(k, 0.3)
+	attesa = DURATE_3D.get(k, DURATE.get(k, 0.3)) if vista3d else DURATE.get(k, 0.3)
 	match k:
 		"avv", "spinto":
 			if e.get("m", "") == "nuoto" or k == "spinto":
