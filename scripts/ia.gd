@@ -15,6 +15,13 @@ extends RefCounted
 ## - le tessere si tolgono dove ci sono esploratori avversari e vicino alle loro zattere;
 ## - con il dado si colpisce chi è in testa o chi ha più tesori in mare;
 ## - si tiene da parte il Repellente per salvare i propri pezzi migliori.
+##
+## Dai registri di 28 partite vinte dai primi in classifica Elo su Board Game Arena (dicembre 2026, docs/analisi_bga.md):
+## - si schierano prima i 5, poi i 4... e gli 1 per ultimi; i 4 e i 5 sempre sulla costa, più vicini alla salvezza;
+## - più del 90% dei salvataggi avviene con le zattere: si riempie una zattera, la si porta fino all'isola e si scende;
+## - si usano quasi sempre tutti i movimenti; i primi salvataggi arrivano verso metà partita;
+## - le tessere si tolgono sotto gli avversari (un quarto delle volte) e mai sotto i propri esploratori;
+## - con le creature si colpiscono quasi solo gli avversari (149 eliminati contro 16 propri).
 
 const VALORE_MEDIO := 3.0
 
@@ -91,10 +98,12 @@ static func attesi(s: Dictionary, p: int) -> Array:
 			continue
 		var v := valore_noto(s, a, p)
 		if a["st"] == "salvo":
-			e[q] += v * 1.05
+			e[q] += v * (1.05 + pow(11.0, ESP_DIST) * PESO_DIST)
 		elif AVV_VIVO.has(a["st"]):
 			var cb := _costo(s, a, q, pericoli)
 			pezzi[q].append([v, cb[0], cb[1]])
+			# premio per la vicinanza (mai negativo: un esploratore vivo vale sempre più di uno perso)
+			e[q] += v * pow(maxf(0.0, 11.0 - _distanza_effettiva(s, a, q)), ESP_DIST) * PESO_DIST
 	for q in n:
 		var miei_turni := ceilf(turni_totali / n) if q != s["turno"] else ceilf(turni_totali / n) + 0.5
 		var mosse := 3.0 * miei_turni
@@ -107,7 +116,6 @@ static func attesi(s: Dictionary, p: int) -> Array:
 			var v: float = k[0]
 			var costo: float = k[1]
 			var base: float = k[2]
-			e[q] -= v * costo * 0.05
 			if costo <= mosse:
 				mosse -= costo
 				e[q] += v * base * 0.95
@@ -118,6 +126,13 @@ static func attesi(s: Dictionary, p: int) -> Array:
 	return e
 
 const AVV_VIVO := ["isola", "acqua", "zattera"]
+## quanto pesa ogni movimento che manca alla salvezza (spinge a portare avanti i tesori subito)
+const PESO_COSTO := 0.0
+## quanto pesa ogni casella che separa ciascun esploratore dalla salvezza: una remata avvicina tutti quelli a bordo,
+## per questo i migliori di BGA salvano più del 90% dei tesori con le zattere
+const PESO_DIST := 0.055
+## il premio cresce più che in proporzione avvicinandosi: conviene finire la zattera più vicina invece di spostarle tutte un po'
+const ESP_DIST := 1.6
 
 
 static func _miei_a_bordo(s: Dictionary, z: Dictionary, q: int) -> float:
@@ -126,6 +141,21 @@ static func _miei_a_bordo(s: Dictionary, z: Dictionary, q: int) -> float:
 		if Motore.giocatore_di(s, b["col"]) == q:
 			n += 1.0
 	return n
+
+
+## Caselle che separano l'esploratore dalla salvezza: chi è su una zattera che controlla conta la distanza della zattera
+## (che lo porta con sé), chi nuota paga un po' di più (in acqua si rischia), chi è a terra un passo in più per imbarcarsi.
+static func _distanza_effettiva(s: Dictionary, a: Dictionary, q: int) -> float:
+	var d: float = Dati.dist_salvo[a["pos"]]
+	match a["st"]:
+		"zattera":
+			var z = Motore.zat_in(s, a["pos"])
+			if z != null and Motore.controlla(s, z, q):
+				return d * 0.8
+			return d + 0.5
+		"acqua":
+			return d * 1.25 + 0.5
+	return d + 0.6
 
 
 ## [movimenti necessari, probabilità di sopravvivere ai pericoli] di un esploratore.
@@ -148,13 +178,13 @@ static func _costo(s: Dictionary, a: Dictionary, q: int, pericoli: Dictionary) -
 			var risc: float = pericoli["zatt"].get(c, 0.0)
 			return [maxf(0.6, costo), (0.97 if mia else 0.8) * (1.0 - clampf(risc, 0.0, 0.9))]
 		"acqua":
-			var costo := d * 1.35 + 0.4
+			var costo := d * 1.8 + 0.6
 			for w in Dati.vicini[c]:
 				var z = Motore.zat_in(s, w)
 				if z != null and Motore.occupanti(s, z).size() < 3:
 					costo = minf(costo, 1.0 + (Dati.dist_salvo[w] - 1.0) / (_miei_a_bordo(s, z, q) + 1.0) + 1.0)
 			var risc: float = pericoli["nuot"].get(c, 0.0)
-			return [maxf(0.8, costo), 0.85 * (1.0 - clampf(risc, 0.0, 0.92))]
+			return [maxf(0.8, costo), 0.75 * (1.0 - clampf(risc, 0.0, 0.92))]
 		_:
 			var t: String = s["tess"][c].get("t", "spiaggia")
 			var costo := d * 1.35 + 1.0
@@ -279,7 +309,9 @@ static func _azione(s: Dictionary, p: int, rng: RandomNumberGenerator, forza: in
 	var base := valuta(s, p)
 	# ogni nodo: [stato, prima opzione, valore]
 	var fascio := [[s, {}, base]]
-	var migliore: Array = [{"k": "fine"}, base + 0.02]
+	# fermarsi prima di aver usato i tre movimenti conviene solo se ogni mossa peggiora le cose:
+	# i migliori giocatori di BGA usano quasi sempre tutti i movimenti
+	var migliore: Array = [{"k": "fine"}, base - 0.6]
 	var visti := {}
 	for passo in 5:
 		var nuovi := []
