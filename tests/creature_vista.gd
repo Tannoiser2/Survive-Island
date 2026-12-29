@@ -19,7 +19,7 @@ func _init():
 				(mat as ShaderMaterial).set_shader_parameter("fase", 0.0)
 				(mat as ShaderMaterial).set_shader_parameter("furia", float(args[3]) if args.size() > 3 else 0.0)
 		m.position = Vector3(0, 0, 6.25 - i * 2.5) if vista == "lato" else Vector3(-6.25 + i * 2.5, 0, 0)
-	var cam := Camera3D.new(); cam.projection = Camera3D.PROJECTION_ORTHOGONAL; cam.size = 6.6; r.add_child(cam)
+	var cam := Camera3D.new(); cam.projection = Camera3D.PROJECTION_ORTHOGONAL; cam.size = 6.6 if args.size() < 5 else float(args[4]); r.add_child(cam)
 	if vista == "alto":
 		cam.look_at_from_position(Vector3(0, 10, 0), Vector3.ZERO, Vector3(0, 0, -1))   # +z verso il basso dell'immagine
 	elif vista == "lato":

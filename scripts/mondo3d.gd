@@ -22,13 +22,15 @@ const GIRO := {"squalo": [0.17, 1.1], "serpente": [0.12, 0.7], "balena": [0.08, 
 const NATURA := ["palmtree_1", "palmtree_3", "palmtree_4", "bush", "bush_large", "bush_flowers", "mountain_a", "mountain_b",
 	"mountain_c", "rock_single_a", "rock_single_b", "rock_single_c", "rock_single_d", "rock_single_e"]
 const SCALA_AVV := 0.36
-const ATTESE := ["fermo", "fermo2", "fiato"]
+const ATTESE := ["fermo", "fermo2", "fiato", "guarda", "guarda"]
+## velocità delle animazioni di Meshy: rallentate perché nuotate e corse si riconoscano
+const RITMO := {"nuota": 0.6, "galla": 0.7, "corre": 0.75, "cammina": 0.8, "fermo": 1.0, "fermo2": 1.0, "fiato": 0.85, "guarda": 0.8}
 ## quanto scende chi è in acqua: tenendosi a galla resta fuori dal petto in su, nuotando si vede la schiena
 const IMMERSO_GALLA := -0.34
 const IMMERSO_NUOTA := -0.1
 ## livello dell'acqua per i nuotatori: sotto questa quota il corpo si vede velato, come attraverso l'acqua
 const LIVELLO_ACQUA := 0.06
-const VEL := 2.2                # metri al secondo dei pezzi che si spostano
+const VEL := 1.25               # metri al secondo dei pezzi che si spostano (piano, per vedere nuotate e remate)
 
 var s: Dictionary = {}
 var f: Dictionary = {}
@@ -692,7 +694,7 @@ func _suona_anim(p: Dictionary, nome: String, velocita := 1.0) -> void:
 			ap.play(a, 0.25)
 			# ognuno ha il suo ritmo e il suo punto di partenza: mai tutti all'unisono
 			var ciclo := nome in ATTESE or nome in ["galla", "nuota"]
-			ap.speed_scale = velocita * (randf_range(0.82, 1.15) if ciclo else 1.0)
+			ap.speed_scale = velocita * (randf_range(0.82, 1.15) if ciclo else 1.0) * float(RITMO.get(nome, 1.0))
 			if ciclo:
 				ap.seek(randf() * an.length, true)
 			p["anim_ora"] = nome
@@ -1103,13 +1105,13 @@ func _process(dt: float) -> void:
 			n.position.y = lerpf(n.position.y, y, minf(1.0, dt * 8.0))
 		# dopo un po' l'esploratore fermo cambia posa d'attesa
 		if tipo == "a" and p.get("anim_ora", "") in ATTESE:
-			p["attesa_t"] = p.get("attesa_t", 8.0) - dt
+			p["attesa_t"] = p.get("attesa_t", 6.0) - dt
 			if p["attesa_t"] <= 0.0:
 				var altre: Array = ATTESE.filter(func(x): return x != p["anim_ora"])
 				var nuova: String = altre[randi() % altre.size()]
 				p["anim_ora"] = ""
 				_suona_anim(p, nuova)
-				p["attesa_t"] = randf_range(6.0, 13.0)
+				p["attesa_t"] = randf_range(4.0, 9.0)
 		# remata
 		if tipo == "a" and p.get("voga", false):
 			# il remo sta dal lato esterno della zattera (destra dell'esploratore se è sulla destra del centro)
@@ -1122,7 +1124,7 @@ func _process(dt: float) -> void:
 				if dx.length() > 0.02:
 					p["lato"] = 1 if dx.dot(destra) >= 0.0 else -1
 			if _zattera_in_moto(p):
-				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 7.5
+				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 3.6
 				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
 			elif p.get("stato", "") == "zattera":
 				# zattera ferma: remo in acqua, appena mosso
@@ -1167,7 +1169,7 @@ func _process(dt: float) -> void:
 ## Ogni tanto la creatura fa qualcosa che si vede bene: lo squalo esce dall'acqua e azzanna, il serpente si alza e
 ## spalanca le fauci, il kaiju ruggisce, la balena soffia, il kraken emerge agitando i tentacoli, lo pterodattilo
 ## scende in picchiata. Restituisce di quanto alzarla (o abbassarla) in questo momento.
-const GESTI := {"squalo": [0.16, 1.0], "serpente": [0.2, 1.4], "kaiju": [0.0, 1.5], "balena": [0.07, 1.6], "kraken": [0.16, 1.4], "pterodattilo": [-0.3, 1.3]}
+const GESTI := {"squalo": [0.16, 2.6], "serpente": [0.2, 2.8], "kaiju": [0.0, 2.8], "balena": [0.08, 3.0], "kraken": [0.16, 2.8], "pterodattilo": [-0.3, 2.6]}
 
 func _gesto(p: Dictionary, dt: float) -> float:
 	var sp: String = p.get("specie", "")
@@ -1180,7 +1182,7 @@ func _gesto(p: Dictionary, dt: float) -> float:
 		p["gesto_tra"] -= dt
 		if p["gesto_tra"] <= 0.0:
 			p["gesto"] = 0.0
-			p["gesto_tra"] = randf_range(3.5, 7.5)
+			p["gesto_tra"] = randf_range(5.0, 10.0)
 			for mat in p.get("mat", []):
 				(mat as ShaderMaterial).set_shader_parameter("furia", 1.0)
 			if sp == "balena":
@@ -1196,15 +1198,16 @@ func _gesto(p: Dictionary, dt: float) -> float:
 		for mat in p.get("mat", []):
 			(mat as ShaderMaterial).set_shader_parameter("furia", 0.0)
 		return 0.0
-	var arco := sin(k * PI)
+	# sale piano, resta un attimo con la bocca spalancata, scende piano
+	var arco := smoothstep(0.0, 0.35, k) * (1.0 - smoothstep(0.7, 1.0, k))
 	for mat in p.get("mat", []):
 		(mat as ShaderMaterial).set_shader_parameter("furia", arco)
 	# il kaiju piega indietro la testa ruggendo, lo squalo e il serpente si impennano
 	match sp:
 		"kaiju":
-			mod.rotation.x = -0.28 * arco
+			mod.rotation.x = -0.18 * arco
 		"squalo", "serpente":
-			mod.rotation.x = -0.3 * arco
+			mod.rotation.x = -0.2 * arco
 		_:
 			mod.rotation.x = 0.0
 	return float(g[0]) * arco
@@ -1643,6 +1646,8 @@ func _gui_input(e: InputEvent) -> void:
 
 
 const SPECIE_SHADER := {"squalo": 0, "balena": 1, "serpente": 2, "kaiju": 3, "kraken": 4, "pterodattilo": 5}
+const MASCELLE := {"squalo": Vector4(0.78, 0.3, -1.0, 0.75), "balena": Vector4(0.8, 0.42, -1.0, 0.7),
+	"serpente": Vector4(0.84, 0.66, 0.52, 1.05), "kaiju": Vector4(0.83, 0.75, 0.6, 0.7)}
 static var _shader_cre: Shader
 
 
@@ -1663,49 +1668,56 @@ uniform vec3 bsize = vec3(1.0);
 uniform float fase = 0.0;
 uniform float furia = 0.0;
 uniform float tempo_fisso = -1.0;
+// mascella: x = dove sta la cerniera lungo il corpo, y = linea della bocca, z = sotto questa quota non si muove, w = apertura massima
+uniform vec4 bocca = vec4(2.0, 0.0, 0.0, 0.0);
 
 float apertura(float t, float vel) {
-	return (0.5 + 0.5 * sin(t * 1.5 * vel)) * (0.35 + furia * 0.9);
+	return 0.06 + 0.94 * furia;
+}
+
+// apre la mascella inferiore ruotandola verso il basso attorno alla cerniera
+vec3 mascella(vec3 p, vec3 n, float a) {
+	float w = smoothstep(bocca.x, bocca.x + 0.05, n.z) * (1.0 - smoothstep(bocca.y - 0.02, bocca.y + 0.015, n.y))
+		* smoothstep(bocca.z - 0.04, bocca.z, n.y);
+	float ang = a * bocca.w * w;
+	vec2 c = vec2(bmin.z + bsize.z * bocca.x, bmin.y + bsize.y * bocca.y);
+	vec2 d = vec2(p.z, p.y) - c;
+	vec2 r = vec2(d.x * cos(ang) + d.y * sin(ang), -d.x * sin(ang) + d.y * cos(ang));
+	return vec3(p.x, c.y + r.y, c.x + r.x);
 }
 
 void vertex() {
 	float t = (tempo_fisso >= 0.0 ? tempo_fisso : TIME) + fase;
-	float vel = 1.0 + furia * 2.0;
+	float vel = 1.0 + furia * 0.25;
 	vec3 n = (VERTEX - bmin) / bsize;
 	vec3 p = VERTEX;
 	if (specie == 0 || specie == 1) {
 		float u = 1.0 - n.z;                      // 0 la testa, 1 la coda
 		float coda = u * u;
 		if (specie == 0) {
-			p.x += sin(t * 4.5 * vel - u * 4.0) * 0.2 * coda * bsize.z;
+			p.x += sin(t * 2.4 * vel - u * 3.5) * 0.2 * coda * bsize.z;
 		} else {
-			p.y += sin(t * 2.0 * vel - u * 3.0) * 0.09 * coda * bsize.z;
+			p.y += sin(t * 1.3 * vel - u * 3.0) * 0.09 * coda * bsize.z;
 			p.x += sin(t * 1.1 - u * 2.0) * 0.03 * coda * bsize.z;
 		}
-		float davanti = smoothstep(0.72, 1.0, n.z);
-		float sotto = 1.0 - smoothstep(0.28, 0.45, n.y);
-		p.y -= apertura(t, vel) * davanti * sotto * bsize.y * 0.3;
+		p = mascella(p, n, apertura(t, vel));
 	} else if (specie == 2) {
-		p.x += sin(t * 2.2 * vel + n.z * 6.0 + n.y * 3.0) * 0.1 * bsize.x * (1.0 - n.y * 0.4);
+		p.x += sin(t * 1.4 * vel + n.z * 6.0 + n.y * 3.0) * 0.1 * bsize.x * (1.0 - n.y * 0.4);
 		float collo = smoothstep(0.5, 1.0, n.y);
 		p.z += sin(t * 1.4) * 0.09 * bsize.z * collo;
-		float testa = smoothstep(0.62, 0.8, n.y) * smoothstep(0.6, 0.85, n.z);
-		float mascella = 1.0 - smoothstep(0.78, 0.86, n.y);
-		p.y -= apertura(t, vel) * testa * mascella * bsize.y * 0.12;
+		p = mascella(p, n, apertura(t, vel));
 	} else if (specie == 3) {
 		float c = clamp((0.42 - n.z) / 0.42, 0.0, 1.0);
-		p.x += sin(t * 2.2 * vel - c * 4.0) * 0.22 * pow(c, 1.5) * bsize.z;
+		p.x += sin(t * 1.4 * vel - c * 4.0) * 0.22 * pow(c, 1.5) * bsize.z;
 		p.x += sin(t * 1.3) * 0.06 * bsize.x * n.y;
-		float testa = smoothstep(0.65, 0.8, n.y) * smoothstep(0.72, 0.9, n.z);
-		float mascella = 1.0 - smoothstep(0.76, 0.84, n.y);
-		p.y -= apertura(t, vel) * testa * mascella * bsize.y * 0.1;
+		p = mascella(p, n, apertura(t, vel));
 	} else if (specie == 4) {
 		vec2 c = n.xz - vec2(0.5);
 		float ang = atan(c.x, c.y);
 		float tf = (1.0 - smoothstep(0.2, 0.75, n.y)) * clamp(length(c) * 2.2, 0.0, 1.0);
-		p.x += sin(t * 2.2 * vel + ang * 3.0 + n.y * 9.0) * 0.13 * bsize.x * tf;
-		p.z += cos(t * 2.0 * vel + ang * 3.0 + n.y * 9.0) * 0.13 * bsize.z * tf;
-		p.y += sin(t * 2.6 * vel + ang * 2.0) * 0.05 * bsize.y * tf;
+		p.x += sin(t * 1.3 * vel + ang * 3.0 + n.y * 9.0) * 0.13 * bsize.x * tf;
+		p.z += cos(t * 1.2 * vel + ang * 3.0 + n.y * 9.0) * 0.13 * bsize.z * tf;
+		p.y += sin(t * 1.5 * vel + ang * 2.0) * 0.05 * bsize.y * tf;
 		float mantello = smoothstep(0.55, 1.0, n.y);
 		p.x += (n.x - 0.5) * bsize.x * 0.08 * sin(t * 1.6) * mantello;
 		p.z += (n.z - 0.5) * bsize.z * 0.08 * sin(t * 1.6) * mantello;
@@ -1713,7 +1725,7 @@ void vertex() {
 		// le ali sono lungo z: si alzano e si abbassano attorno al corpo
 		float w = abs(n.z - 0.5) * 2.0;
 		float ala = smoothstep(0.12, 1.0, w);
-		float b = sin(t * 7.0 * vel);
+		float b = sin(t * 4.2 * vel);
 		p.y += b * 0.55 * pow(ala, 1.2) * bsize.z * 0.5;
 		p.z = mix(p.z, bmin.z + bsize.z * 0.5, ala * 0.12 * abs(b));
 		p.y += sin(t * 3.5) * 0.02 * bsize.y;
@@ -1739,6 +1751,7 @@ void fragment() {
 		mat.set_shader_parameter("bmin", b.position)
 		mat.set_shader_parameter("bsize", b.size)
 		mat.set_shader_parameter("specie", SPECIE_SHADER.get(specie, 0))
+		mat.set_shader_parameter("bocca", MASCELLE.get(specie, Vector4(2, 0, 0, 0)))
 		mat.set_shader_parameter("fase", randf() * 10.0)
 		mi.material_override = mat
 		mats.append(mat)

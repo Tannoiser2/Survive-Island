@@ -137,14 +137,14 @@ static func sistema_animazioni(ap: AnimationPlayer) -> void:
 			var n := an.track_get_key_count(t)
 			if n == 0:
 				continue
-			if an.track_get_type(t) == Animation.TYPE_POSITION_3D and base in ["fermo", "fermo2", "fiato", "nuota", "galla", "festa"]:
+			if an.track_get_type(t) == Animation.TYPE_POSITION_3D and base in ["fermo", "fermo2", "fiato", "guarda", "nuota", "galla", "festa"]:
 				var p0: Vector3 = an.track_get_key_value(t, 0)
 				if base == "fiato":
 					p0 = Vector3(0, 0, 8)      # dopo il taglio l'omino sarebbe rimasto dove finiva la corsa
 				for k in n:
 					var p: Vector3 = an.track_get_key_value(t, k)
 					an.track_set_key_value(t, k, Vector3(p0.x, p.y, p0.z))
-			elif an.track_get_type(t) == Animation.TYPE_ROTATION_3D and base in ["fermo", "fermo2", "fiato", "galla"]:
+			elif an.track_get_type(t) == Animation.TYPE_ROTATION_3D and base in ["fermo", "fermo2", "fiato", "guarda", "galla"]:
 				var media := 0.0
 				for k in n:
 					media += (an.track_get_key_value(t, k) as Quaternion).get_euler(EULER_ORDER_YXZ).y
