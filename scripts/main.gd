@@ -56,6 +56,7 @@ var area_tavola: Control
 var qr: QR
 var lbl_stanza: Label
 var box_stanza: VBoxContainer
+var lbl_codice: Label
 
 
 func _ready() -> void:
@@ -281,9 +282,14 @@ func _impostazioni() -> void:
 	lbl_stanza.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_stanza.custom_minimum_size.x = 200
 	rs.add_child(lbl_stanza)
+	var rq := HBoxContainer.new()
+	rq.add_theme_constant_override("separation", 20)
+	box_stanza.add_child(rq)
 	qr = QR.new()
 	qr.custom_minimum_size = Vector2(0, 0)
-	box_stanza.add_child(qr)
+	rq.add_child(qr)
+	lbl_codice = Tema.etichetta("", 72, Tema.VIOLA, Tema.titolo)
+	rq.add_child(lbl_codice)
 	var foto := TextureRect.new()
 	foto.texture = load("res://assets/img/regole/preparazione.jpg")
 	foto.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -365,7 +371,8 @@ func _aggiorna_stanza() -> void:
 	for i in 5:
 		if posti[i]["uid"] != "":
 			nomi.append("%s (%s)" % [posti[i]["nome"], Dati.NOMI_COLORE[posti[i]["colore"]]])
-	lbl_stanza.text = "Stanza %s — inquadra il codice o apri %s\nCollegati: %s" % [rete.codice, rete.url, ", ".join(nomi) if not nomi.is_empty() else "nessuno"]
+	lbl_stanza.text = "Inquadra il QR o apri %s e scrivi il codice qui accanto.\nCollegati: %s" % [rete.url.split("?")[0], ", ".join(nomi) if not nomi.is_empty() else "nessuno"]
+	lbl_codice.text = rete.codice
 	qr.custom_minimum_size = Vector2(220, 220)
 	qr.imposta(rete.qr(rete.url))
 

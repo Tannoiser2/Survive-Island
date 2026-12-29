@@ -111,7 +111,8 @@ cop.resize((1200, 1200), Image.LANCZOS).save(IMG + '/copertina.jpg', quality=88)
 cop.resize((560, 560), Image.LANCZOS).save(R + '/ludoteca/copertina.webp', quality=88)
 cop.resize((256, 256), Image.LANCZOS).save(R + '/web/img/icona.png')
 # logo: la parte alta della copertina con il titolo
-logo = cop.crop((380, 150, 1560, 640))
+W = cop.size[0]
+logo = cop.crop((int(W * 0.197), int(W * 0.072), int(W * 0.808), int(W * 0.335)))
 logo.save(IMG + '/logo_copertina.jpg', quality=90)
 print('grafica pronta')
 
