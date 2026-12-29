@@ -322,9 +322,10 @@ func _evidenza(c: int, tipo: String, w: float) -> void:
 		draw_circle(p, w * 0.7, Color(col.r, col.g, col.b, 0.25 * pulsa))
 		draw_arc(p, w * 0.7, 0, TAU, 40, col, 4.0)
 		return
-	var pts := _punti_esagono(c, w, 0.92)
-	draw_colored_polygon(pts.slice(0, 6), Color(col.r, col.g, col.b, 0.28 * pulsa))
-	draw_polyline(pts, col, 4.0, true)
+	var pts := _punti_esagono(c, w, 0.9)
+	draw_colored_polygon(pts.slice(0, 6), Color(col.r, col.g, col.b, 0.3 * pulsa))
+	draw_polyline(pts, Color(0.12, 0.06, 0.02, 0.85), 8.0, true)
+	draw_polyline(pts, col, 4.5, true)
 
 
 func _zattera(uv: Vector2, w: float) -> void:
