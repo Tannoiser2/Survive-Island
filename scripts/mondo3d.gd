@@ -24,7 +24,7 @@ const NATURA := ["palmtree_1", "palmtree_3", "palmtree_4", "bush", "bush_large",
 const SCALA_AVV := 0.36
 const ATTESE := ["fermo", "fermo2", "fiato", "guarda", "guarda"]
 ## velocità delle animazioni di Meshy: rallentate perché nuotate e corse si riconoscano
-const RITMO := {"nuota": 0.6, "galla": 0.7, "corre": 0.75, "cammina": 0.8, "fermo": 1.0, "fermo2": 1.0, "fiato": 0.85, "guarda": 0.8}
+const RITMO := {"nuota": 0.85, "galla": 1.1, "corre": 0.75, "cammina": 0.8, "fermo": 1.0, "fermo2": 1.0, "fiato": 0.85, "guarda": 0.8}
 ## quanto scende chi è in acqua: tenendosi a galla resta fuori dal petto in su, nuotando si vede la schiena
 const IMMERSO_GALLA := -0.34
 const IMMERSO_NUOTA := -0.1
@@ -1037,7 +1037,13 @@ func _process(dt: float) -> void:
 		var d := obb - n.position
 		var piano := Vector2(d.x, d.z)
 		if not p.get("arrivato", true):
-			var passo := minf(piano.length(), VEL * dt)
+			# chi nuota e chi va in zattera procede più piano: si vedono le bracciate e le remate lungo il percorso
+			var vel := VEL
+			if tipo == "z" or (tipo == "a" and p.get("stato", "") == "zattera"):
+				vel = VEL * 0.6
+			elif tipo == "a" and p.get("acqua", false):
+				vel = VEL * 0.5
+			var passo := minf(piano.length(), vel * dt)
 			if piano.length() > 0.001:
 				var dir := piano.normalized()
 				n.position.x += dir.x * passo
@@ -1072,8 +1078,23 @@ func _process(dt: float) -> void:
 					p["festa"] -= dt
 					_suona_anim(p, "festa")
 				elif p.get("acqua", false):
-					_suona_anim(p, "galla")
-					y += IMMERSO_GALLA
+					# si tiene a galla, e ogni tanto fa un giro a nuoto attorno al suo posto
+					p["giro_nuoto"] = p.get("giro_nuoto", randf_range(1.0, 5.0)) - dt
+					if p["giro_nuoto"] < 0.0:
+						var kg: float = -p["giro_nuoto"] / 3.2
+						if kg >= 1.0:
+							p["giro_nuoto"] = randf_range(3.0, 6.0)
+						else:
+							_suona_anim(p, "nuota")
+							var ang: float = p["fase"] + kg * TAU
+							var r := 0.12 * sin(kg * PI)
+							n.position.x = obb.x + cos(ang) * r
+							n.position.z = obb.z + sin(ang) * r
+							n.rotation.y = lerp_angle(n.rotation.y, atan2(-sin(ang), cos(ang)), minf(1.0, dt * 6.0))
+							y += IMMERSO_NUOTA
+					if p["giro_nuoto"] >= 0.0:
+						_suona_anim(p, "galla")
+						y += IMMERSO_GALLA
 				elif p.get("stato", "") == "zattera":
 					# sulla zattera il remo è sempre in mano
 					if not p.get("voga", false):
@@ -1127,8 +1148,8 @@ func _process(dt: float) -> void:
 				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 3.6
 				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
 			elif p.get("stato", "") == "zattera":
-				# zattera ferma: remo in acqua, appena mosso
-				p["fase_voga"] = PI * 0.45 + 0.3 * sin(_t * 1.3 + p["fase"])
+				# anche da fermi si rema: così si capisce subito che sono sulla zattera
+				p["fase_voga"] = p.get("fase_voga", randf() * TAU) + dt * 3.2
 				Voga.posa(p["sk"], p["remo"], p["fase_voga"], p.get("lato", 1))
 			else:
 				_suona_anim(p, "fermo")
